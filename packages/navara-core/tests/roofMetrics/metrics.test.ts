@@ -5,6 +5,7 @@ import {
   computeAzimuth,
   computeElevation,
   computeRoofMetrics,
+  roofMetricsOf,
 } from "../../src/roofMetrics/metrics";
 import type { Vec3 } from "../../src/citymodel/types";
 import type { Surface } from "../../src/citymodel/types";
@@ -278,11 +279,17 @@ describe("computeRoofMetrics — interior rings", () => {
   });
 
   it("subtracts a hole from the area", () => {
-    expect(computeRoofMetrics(roof([OUTER, HOLE_CW])).areaSqM).toBeCloseTo(94, 6);
+    expect(computeRoofMetrics(roof([OUTER, HOLE_CW])).areaSqM).toBeCloseTo(
+      94,
+      6,
+    );
   });
 
   it("subtracts a hole whatever its winding", () => {
-    expect(computeRoofMetrics(roof([OUTER, HOLE_CCW])).areaSqM).toBeCloseTo(94, 6);
+    expect(computeRoofMetrics(roof([OUTER, HOLE_CCW])).areaSqM).toBeCloseTo(
+      94,
+      6,
+    );
   });
 
   it("subtracts every hole", () => {
@@ -321,5 +328,28 @@ describe("computeRoofMetrics — interior rings", () => {
     expect(
       computeRoofMetrics(roof([HOLE_CW, OUTER])).areaSqM,
     ).toBeGreaterThanOrEqual(0);
+  });
+});
+
+describe("roofMetricsOf", () => {
+  const surface: Surface = {
+    type: "RoofSurface",
+    rings: [SOUTH_45_SLOPE],
+    attributes: {},
+    lod: "2",
+  };
+
+  it("answers what computeRoofMetrics does", () => {
+    expect(roofMetricsOf(surface)).toEqual(computeRoofMetrics(surface));
+  });
+
+  it("measures a surface once and answers the same object after", () => {
+    expect(roofMetricsOf(surface)).toBe(roofMetricsOf(surface));
+  });
+
+  it("measures each surface object on its own", () => {
+    const flat: Surface = { ...surface, rings: [FLAT_SQUARE] };
+    expect(roofMetricsOf(flat)).toEqual(computeRoofMetrics(flat));
+    expect(roofMetricsOf(flat)).not.toEqual(roofMetricsOf(surface));
   });
 });

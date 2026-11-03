@@ -54,6 +54,18 @@ describe("CityStyleTexture", () => {
     expect(t.texel(1)[3]).toBe(SLOT_TEXTURED);
   });
 
+  it("gives each slot its own colour when neighbours repeat or differ", () => {
+    const t = new CityStyleTexture(5);
+    t.setColors([1, 0, 0.25, 1, 0, 0.25, 0, 1, 0, 1, 0, 0.25, 0.5, 0.5, 0.5]);
+    expect([0, 1, 2, 3, 4].map((s) => t.texel(s).slice(0, 3))).toEqual([
+      [255, 0, 137],
+      [255, 0, 137],
+      [0, 255, 0],
+      [255, 0, 137],
+      [188, 188, 188],
+    ]);
+  });
+
   /** What three does after it uploads the texture. */
   function uploaded(t: CityStyleTexture): void {
     t.texture.onUpdate?.(t.texture);

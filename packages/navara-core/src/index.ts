@@ -188,6 +188,7 @@ export {
   computeRoofMetrics,
   computeSurfaceNormal,
   FLAT_INCLINATION_DEG,
+  roofMetricsOf,
 } from "./roofMetrics/metrics";
 export { computeFootprintArea } from "./roofMetrics/footprint";
 export type {

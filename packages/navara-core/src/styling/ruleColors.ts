@@ -17,7 +17,7 @@
  * Worker-safe: consumes plain typed arrays, no BufferGeometry/Color.
  */
 import type { CityModel } from "../citymodel/types";
-import { computeRoofMetrics } from "../roofMetrics/metrics";
+import { roofMetricsOf } from "../roofMetrics/metrics";
 import { matchRule } from "../rules/evaluate";
 import type { Rule } from "../rules/types";
 import {
@@ -34,6 +34,33 @@ function cachedLinear(hex: string): RGB {
     linearCache.set(hex, c);
   }
   return c;
+}
+
+/**
+ * The surface's attributes over the object's (which carry its ancestors'),
+ * as a lookup: the object's record itself when the surface has none, else a
+ * record holding the surface's and inheriting the object's. A PLATEAU
+ * building carries dozens of attributes and its roofs none, so copying the
+ * object's per roof was most of a restyle.
+ */
+function surfaceOver(
+  own: Readonly<Record<string, unknown>>,
+  inherited: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, unknown>> {
+  let over: Record<string, unknown> | undefined;
+  for (const key in own) {
+    if (!Object.hasOwn(own, key)) continue;
+    over ??= Object.create(inherited) as Record<string, unknown>;
+    // Defined, not assigned, so a key like `__proto__` is a value as a
+    // spread makes it.
+    Object.defineProperty(over, key, {
+      value: own[key],
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
+  return over ?? inherited;
 }
 
 /**
@@ -61,13 +88,12 @@ export function compileRuleEvaluator(
   return (surface, object) => {
     if (surface.surface.type !== "RoofSurface") return null;
 
-    const metrics = computeRoofMetrics(surface.surface);
-    // Surface attributes over the object's, which carry its ancestors'.
-    const attributes = {
-      ...object.attributes,
-      ...surface.surface.attributes,
-    };
-    const colorHex = matchRule(attributes, metrics, enabledRules);
+    const metrics = roofMetricsOf(surface.surface);
+    const colorHex = matchRule(
+      surfaceOver(surface.surface.attributes, object.attributes),
+      metrics,
+      enabledRules,
+    );
     if (!colorHex) return null;
 
     return cachedLinear(colorHex);

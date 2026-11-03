@@ -186,3 +186,19 @@ export function computeRoofMetrics(surface: Surface): RoofMetrics {
     elevationM: computeElevation(ring),
   };
 }
+
+const metricsBySurface = new WeakMap<Surface, RoofMetrics>();
+
+/**
+ * {@link computeRoofMetrics}, measured once per `Surface` object. Surfaces
+ * are never changed in place, so every restyle, legend count and tooltip of
+ * one surface can share one answer. The answer is shared: do not change it.
+ */
+export function roofMetricsOf(surface: Surface): RoofMetrics {
+  let metrics = metricsBySurface.get(surface);
+  if (metrics === undefined) {
+    metrics = computeRoofMetrics(surface);
+    metricsBySurface.set(surface, metrics);
+  }
+  return metrics;
+}

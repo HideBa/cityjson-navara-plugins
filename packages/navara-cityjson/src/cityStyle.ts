@@ -85,6 +85,10 @@ export class CityStyleTexture {
   private readonly rowLo: Int32Array;
   private readonly rowHi: Int32Array;
   private dirty = false;
+  /** The last colour {@link setColor} converted, and its bytes. NaN matches
+   *  nothing, so the first call converts. */
+  private readonly lastLinear = new Float64Array([NaN, NaN, NaN]);
+  private readonly lastBytes = new Uint8Array(3);
   /** A whole upload is asked for and three has not made it yet. Until it
    *  has, no commit may add a range: three would send only the ranges, and
    *  on the allocating upload the rest of the GPU copy would be undefined. */
@@ -129,10 +133,24 @@ export class CityStyleTexture {
 
   /** Set a slot's colour from LINEAR rgb (what the palettes hold). */
   setColor(slot: number, r: number, g: number, b: number): void {
+    // Neighbouring slots mostly share a colour, so the last conversion is
+    // kept: three `pow`s per slot were most of a whole-layer restyle.
+    if (
+      r !== this.lastLinear[0] ||
+      g !== this.lastLinear[1] ||
+      b !== this.lastLinear[2]
+    ) {
+      this.lastLinear[0] = r;
+      this.lastLinear[1] = g;
+      this.lastLinear[2] = b;
+      this.lastBytes[0] = linearToSrgbByte(r);
+      this.lastBytes[1] = linearToSrgbByte(g);
+      this.lastBytes[2] = linearToSrgbByte(b);
+    }
     const i = slot * 4;
-    this.write(i, linearToSrgbByte(r));
-    this.write(i + 1, linearToSrgbByte(g));
-    this.write(i + 2, linearToSrgbByte(b));
+    this.write(i, this.lastBytes[0]!);
+    this.write(i + 1, this.lastBytes[1]!);
+    this.write(i + 2, this.lastBytes[2]!);
   }
 
   /** Every slot's colour from a linear rgb array, 3 per slot. */

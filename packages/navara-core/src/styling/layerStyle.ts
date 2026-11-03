@@ -23,7 +23,7 @@ import {
   type ExpressionSpecification,
   type StylePropertySpecification,
 } from "@maplibre/maplibre-gl-style-spec";
-import { computeRoofMetrics } from "../roofMetrics/metrics";
+import { roofMetricsOf } from "../roofMetrics/metrics";
 import type { RoofMetrics } from "../roofMetrics/types";
 import type { Surface } from "../citymodel/types";
 import type { Condition, Rule } from "../rules/types";
@@ -65,9 +65,8 @@ function objectLayer(attributes: Readonly<Record<string, unknown>>): object {
     layer = Object.create(attributes) as object;
     for (const metric of METRICS) {
       Object.defineProperty(layer, metric, {
-        get(this: { $metrics?: RoofMetrics; $ring: Surface }) {
-          this.$metrics ??= computeRoofMetrics(this.$ring);
-          return this.$metrics[metric];
+        get(this: { $ring: Surface }) {
+          return roofMetricsOf(this.$ring)[metric];
         },
         enumerable: true,
       });
@@ -100,17 +99,36 @@ export function compileStyleExpression(expression: unknown): CompiledStyle {
   }
   const style = compiled.value;
   const globals = { zoom: 0 };
+  // An object's slots arrive together, and most share a few base colours,
+  // so the last of each is kept rather than looked up per surface.
+  let lastAttributes: object | null = null;
+  let lastLayer: object | null = null;
+  let lastBase: RGB | null = null;
+  let lastBaseColor: Color | null = null;
   const evaluator: SurfaceStyleEvaluator = (surface, object, base) => {
-    const properties = Object.create(objectLayer(object.attributes)) as Record<
-      string,
-      unknown
-    >;
+    if (object.attributes !== lastAttributes) {
+      lastAttributes = object.attributes;
+      lastLayer = objectLayer(object.attributes);
+    }
+    const properties = Object.create(lastLayer) as Record<string, unknown>;
     const own = surface.surface.attributes;
     for (const key in own) {
       if (!METRIC_SET.has(key)) properties[key] = own[key];
     }
     properties.$ring = surface.surface;
-    const baseColor = base ? linearToColor(base) : null;
+    let baseColor: Color | null = null;
+    if (base) {
+      if (
+        lastBase === null ||
+        base[0] !== lastBase[0] ||
+        base[1] !== lastBase[1] ||
+        base[2] !== lastBase[2]
+      ) {
+        lastBase = [base[0], base[1], base[2]];
+        lastBaseColor = linearToColor(base);
+      }
+      baseColor = lastBaseColor;
+    }
     properties.$surface = surface.surface.type;
     properties.$type = object.object.objectType;
     properties.$id = object.objectId;
