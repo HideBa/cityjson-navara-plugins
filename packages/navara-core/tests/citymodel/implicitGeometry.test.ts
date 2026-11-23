@@ -205,8 +205,9 @@ describe("implicit geometry", () => {
     expect(all).toHaveLength(3);
     expect(all[0]).toBe(own);
     expect(objectSurfaceAt(withOwn, parsed.implicitTemplates, 0)).toBe(own);
-    expect(rings([objectSurfaceAt(withOwn, parsed.implicitTemplates, 2)!]))
-      .toEqual([[square(1, 2, 4, 1)]]);
+    expect(
+      rings([objectSurfaceAt(withOwn, parsed.implicitTemplates, 2)!]),
+    ).toEqual([[square(1, 2, 4, 1)]]);
     // A one-object view lists them all and names no template any more.
     const view = objectWithSurfaces(withOwn, parsed.implicitTemplates);
     expect(view.surfaces).toEqual(all);
@@ -257,10 +258,7 @@ describe("implicit geometry", () => {
     const parsed = parseCityJSON(doc);
     const tree2 = parsed.objects["tree-2"]!;
     expect(
-      placedBBox(
-        parsed.implicitTemplates!.get(1)!,
-        tree2.implicitGeometry!,
-      ),
+      placedBBox(parsed.implicitTemplates!.get(1)!, tree2.implicitGeometry!),
     ).toEqual([3, 4, 0, 7, 8, 0]);
   });
 

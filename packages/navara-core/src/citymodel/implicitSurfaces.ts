@@ -29,11 +29,7 @@ import type {
 export type ImplicitTemplates = ReadonlyMap<number, ImplicitTemplate>;
 
 /** `M · (v, 1) + (p, 0)` for row-major `M`. */
-export function placeVertex(
-  v: Vec3,
-  m: ReadonlyArray<number>,
-  p: Vec3,
-): Vec3 {
+export function placeVertex(v: Vec3, m: ReadonlyArray<number>, p: Vec3): Vec3 {
   return [
     m[0]! * v[0] + m[1]! * v[1] + m[2]! * v[2] + m[3]! + p[0],
     m[4]! * v[0] + m[5]! * v[1] + m[6]! * v[2] + m[7]! + p[1],

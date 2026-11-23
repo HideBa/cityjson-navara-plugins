@@ -153,11 +153,13 @@ export {
 
 export type {
   CityMeshArrays,
+  InstancedTemplate,
   TextureGroup,
 } from "./geometry/buildCityMeshArrays";
 export {
   buildCityMeshArrays,
   computeOriginOffset,
+  MAX_INSTANCED_EXTENT,
 } from "./geometry/buildCityMeshArrays";
 export type { MeshCell, PartitionedArrays } from "./geometry/partitionCells";
 export { partitionCells } from "./geometry/partitionCells";

@@ -10,9 +10,15 @@
  * the build's own — so the style texture, picking and hiding work unchanged.
  *
  * An object lies wholly in the cell of its centre, so an object never splits
- * across two draws. Engine-free.
+ * across two draws. An instanced template (`arrays.instanced`) is split
+ * into one entry per cell, by the cell of each instance's translation; the
+ * entries share the template's arrays and keep their slots. Engine-free.
  */
-import type { CityMeshArrays, TextureGroup } from "./buildCityMeshArrays";
+import type {
+  CityMeshArrays,
+  InstancedTemplate,
+  TextureGroup,
+} from "./buildCityMeshArrays";
 import { MAX_UINT16_VERTICES } from "./buildCityMeshArrays";
 
 /** One cell: its ranges into the reordered arrays. Under a texture theme its
@@ -80,6 +86,15 @@ export function partitionCells(
     if (y > max[o + 1]!) max[o + 1] = y;
     if (x < originX) originX = x;
     if (y < originY) originY = y;
+  }
+  const instanced = arrays.instanced ?? [];
+  for (const entry of instanced) {
+    for (let i = 0; i < entry.count; i++) {
+      const x = entry.matrices[i * 16 + 12]!;
+      const y = entry.matrices[i * 16 + 13]!;
+      if (x < originX) originX = x;
+      if (y < originY) originY = y;
+    }
   }
   const cellKeys = new Map<string, number>();
   const cellOfObject = new Int32Array(objectCount);
@@ -191,6 +206,42 @@ export function partitionCells(
   }
   closeCell();
 
+  // Each entry once per cell its instances' translations fall in.
+  const splitEntries: InstancedTemplate[] = [];
+  for (const entry of instanced) {
+    const byCell = new Map<string, number[]>();
+    for (let i = 0; i < entry.count; i++) {
+      const cx = Math.floor(
+        (entry.matrices[i * 16 + 12]! - originX) / cellSize,
+      );
+      const cy = Math.floor(
+        (entry.matrices[i * 16 + 13]! - originY) / cellSize,
+      );
+      const key = `${cx},${cy}`;
+      let members = byCell.get(key);
+      if (!members) byCell.set(key, (members = []));
+      members.push(i);
+    }
+    if (byCell.size === 1) {
+      splitEntries.push(entry);
+      continue;
+    }
+    for (const members of byCell.values()) {
+      const matrices = new Float32Array(members.length * 16);
+      const slotBase = new Uint32Array(members.length);
+      members.forEach((i, j) => {
+        matrices.set(entry.matrices.subarray(i * 16, i * 16 + 16), j * 16);
+        slotBase[j] = entry.slotBase[i]!;
+      });
+      splitEntries.push({
+        ...entry,
+        count: members.length,
+        matrices,
+        slotBase,
+      });
+    }
+  }
+
   return {
     arrays: {
       ...arrays,
@@ -200,6 +251,7 @@ export function partitionCells(
       slots: outSlots,
       uvs: outUvs,
       textureGroups: groups,
+      instanced: splitEntries.length > 0 ? splitEntries : null,
     },
     cells,
   };

@@ -93,8 +93,9 @@ export function createProjectedVertices(
 }
 
 export interface VertexPlacer {
-  /** Write `v`'s ENU position into `out[at..at+3]`. */
-  place(v: Vec3, out: Float32Array, at: number): void;
+  /** Write `v`'s ENU position into `out[at..at+3]`: the Float32 a position
+   *  buffer holds, or the full double into a `Float64Array`. */
+  place(v: Vec3, out: Float32Array | Float64Array, at: number): void;
   /** How many projections its {@link ProjectedVertices} has run. */
   projectedCount(): number;
 }
