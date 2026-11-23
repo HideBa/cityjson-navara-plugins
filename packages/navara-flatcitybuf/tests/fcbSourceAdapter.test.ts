@@ -25,6 +25,7 @@ vi.mock("../src/fcbSource", () => ({
 }));
 
 import { createFcbSourceAdapter } from "../src/fcbSourceAdapter";
+import { objectSurfaces } from "@cityjson/navara-core";
 
 beforeEach(() => {
   toCityJSONMetadata.mockReset();
@@ -140,8 +141,11 @@ describe("createFcbSourceAdapter().select", () => {
       models.push(m);
     }
     const tree = models[0]!.objects["T1"]!;
-    expect(tree.surfaces).toHaveLength(1);
-    expect(tree.surfaces[0]!.rings[0]).toEqual([
+    // The object keeps the reference; its model carries the template.
+    expect(tree.surfaces).toHaveLength(0);
+    const surfaces = objectSurfaces(tree, models[0]!.implicitTemplates);
+    expect(surfaces).toHaveLength(1);
+    expect(surfaces[0]!.rings[0]).toEqual([
       [100, 200, 0],
       [102, 200, 0],
       [102, 202, 0],

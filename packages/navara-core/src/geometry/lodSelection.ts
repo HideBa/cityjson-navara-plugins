@@ -6,7 +6,13 @@
  * so "skip the rebuild" can never drift from what a rebuild would draw.
  */
 
-import type { CityModel, Surface } from "../citymodel/types";
+import { objectTemplate } from "../citymodel/implicitSurfaces";
+import type {
+  CityModel,
+  CityObject,
+  ImplicitTemplate,
+  Surface,
+} from "../citymodel/types";
 
 /**
  * A static layer's LoD selection:
@@ -42,23 +48,40 @@ export function allowedLodSet(
 export function selectedSurfaceLod(
   surfaces: ReadonlyArray<Surface>,
   allowed: ReadonlySet<string | null>,
+  more: ReadonlyArray<Surface> = [],
 ): string | null | undefined {
   let winner: string | undefined;
   let unlabelled = false;
-  for (const surface of surfaces) {
-    if (surface.lod === null) {
-      if (allowed.has(null)) unlabelled = true;
-      continue;
-    }
-    if (
-      allowed.has(surface.lod) &&
-      (winner === undefined || Number(surface.lod) > Number(winner))
-    ) {
-      winner = surface.lod;
+  for (const list of [surfaces, more]) {
+    for (const surface of list) {
+      if (surface.lod === null) {
+        if (allowed.has(null)) unlabelled = true;
+        continue;
+      }
+      if (
+        allowed.has(surface.lod) &&
+        (winner === undefined || Number(surface.lod) > Number(winner))
+      ) {
+        winner = surface.lod;
+      }
     }
   }
   if (winner !== undefined) return winner;
   return unlabelled ? null : undefined;
+}
+
+/** {@link selectedSurfaceLod} over every surface of `object`: its own and
+ *  its template's, whose LoDs count as the object's (nothing is placed). */
+export function selectedObjectLod(
+  object: CityObject,
+  templates: ReadonlyMap<number, ImplicitTemplate> | undefined,
+  allowed: ReadonlySet<string | null>,
+): string | null | undefined {
+  return selectedSurfaceLod(
+    object.surfaces,
+    allowed,
+    objectTemplate(object, templates)?.surfaces,
+  );
 }
 
 /**
@@ -87,9 +110,10 @@ export function sameLodGeometry(
   }
   for (const obj of Object.values(model.objects)) {
     if (!obj) continue;
+    const templates = model.implicitTemplates;
     if (
-      selectedSurfaceLod(obj.surfaces, allowedA) !==
-      selectedSurfaceLod(obj.surfaces, allowedB)
+      selectedObjectLod(obj, templates, allowedA) !==
+      selectedObjectLod(obj, templates, allowedB)
     ) {
       return false;
     }

@@ -13,7 +13,11 @@ import {
   decodeImplicitTemplates,
   decodeTableObjects,
 } from "../src/decodeTable";
-import { withImplicitSurfaces, type CityModel } from "@cityjson/navara-core";
+import {
+  objectSurfaces,
+  withImplicitBounds,
+  type CityModel,
+} from "@cityjson/navara-core";
 import {
   readCityParquetTable,
   readImplicitGeometriesTable,
@@ -105,7 +109,7 @@ describe("implicit geometries written by the reference writer", () => {
     }
   });
 
-  it("places each object's template into its surfaces, at the export's coordinates", async () => {
+  it("places each object's template at the export's coordinates", async () => {
     // What `assembleCityParquetModel` does once the tables are decoded (the
     // fixture has no CRS, so the package itself cannot be georeferenced).
     const [table, templates, expected] = await Promise.all([
@@ -115,7 +119,7 @@ describe("implicit geometries written by the reference writer", () => {
       ).then((t) => decodeImplicitTemplates(t)),
       oracle(),
     ]);
-    const model = withImplicitSurfaces({
+    const model = withImplicitBounds({
       sourceEncoding: "cityparquet",
       metadata: {},
       bbox: null,
@@ -133,8 +137,9 @@ describe("implicit geometries written by the reference writer", () => {
           m[8]! * v[0] + m[9]! * v[1] + m[10]! * v[2] + m[11]! + p[2],
         ]);
       const template = expected.templates[instance.template]!;
+      expect(model.objects[id]!.surfaces, id).toEqual([]);
       expect(
-        model.objects[id]!.surfaces.map((s) =>
+        objectSurfaces(model.objects[id]!, model.implicitTemplates).map((s) =>
           s.rings.map((ring) => ring.map(grid)),
         ),
         id,

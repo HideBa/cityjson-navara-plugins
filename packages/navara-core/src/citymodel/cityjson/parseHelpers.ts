@@ -18,7 +18,11 @@ import type {
   SurfaceTexture,
   Vec3,
 } from "../types";
-import { higherLod, placeImplicitSurfaces } from "../implicitSurfaces";
+import {
+  higherLod,
+  placedBBox,
+  placeImplicitSurfaces,
+} from "../implicitSurfaces";
 import {
   EMPTY_APPEARANCE_CONTEXT,
   resolveSurfaceMaterial,
@@ -328,12 +332,24 @@ export function parseCityObject(
 
   for (const geom of raw.geometry ?? []) {
     if (geom.type === "GeometryInstance") {
-      // Placed into the object's own surfaces, in geometry order; the first
-      // instance is also kept as the reference (CityParquet stores one).
+      // The first instance is the object's reference (CityParquet stores
+      // one): its template is not copied, only its box and LoD join the
+      // object's (`implicitSurfaces.ts` places it on demand). A further
+      // instance has no reference to live in, so it is placed into the
+      // object's own surfaces, in geometry order.
       const ref = instanceRef(geom, realVertices);
       const template = ref ? templates?.get(ref.templateId) : undefined;
       if (!ref || !template) continue;
-      implicitGeometry ??= ref;
+      lod = higherLod(lod, template.lod);
+      if (!implicitGeometry) {
+        implicitGeometry = ref;
+        const box = placedBBox(template, ref);
+        if (box) {
+          expandBBox(objectBBox, [box[0], box[1], box[2]]);
+          expandBBox(objectBBox, [box[3], box[4], box[5]]);
+        }
+        continue;
+      }
       const placed = placeImplicitSurfaces(template, ref);
       for (const surface of placed) {
         for (const ring of surface.rings) {
@@ -341,7 +357,6 @@ export function parseCityObject(
         }
       }
       allSurfaces.push(...placed);
-      lod = higherLod(lod, template.lod);
       continue;
     }
     // Normalised to STRING here, at the boundary: v1.0 wrote `"lod": 2` (a

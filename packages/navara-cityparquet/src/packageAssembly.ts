@@ -29,7 +29,7 @@
  */
 
 import type { BBox3, CityModel, CityObject, Vec3 } from "@cityjson/navara-core";
-import { mergeBBox, withImplicitSurfaces } from "@cityjson/navara-core";
+import { mergeBBox, withImplicitBounds } from "@cityjson/navara-core";
 import { CityParquetError } from "./footer";
 import { decodeImplicitTemplates, decodeTableObjects } from "./decodeTable";
 import {
@@ -513,9 +513,9 @@ export async function assembleCityParquetModel(
     : undefined;
 
   const builtAppearance = buildPackageAppearance(appearance);
-  // Each instance's template, placed, joins its object's surfaces, so the
-  // model draws, picks and counts trees like any other object.
-  return withImplicitSurfaces({
+  // Each instance's placed template grows its object's bbox and LoD; the
+  // template itself is not copied (`objectSurfaces` places it on demand).
+  return withImplicitBounds({
     sourceEncoding: "cityparquet",
     metadata: {
       referenceSystem: `https://www.opengis.net/def/crs/EPSG/0/${String(epsg)}`,

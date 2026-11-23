@@ -18,11 +18,13 @@
  */
 
 import { inheritedAttributes } from "../citymodel/inheritedAttributes";
+import { objectSurfaces } from "../citymodel/implicitSurfaces";
 import type { CityModel, CityObject, Surface } from "../citymodel/types";
 import type { RGB } from "./srgb";
 
 export interface SurfaceInfo {
-  /** Index of the surface within `object.surfaces`. */
+  /** Index of the surface within the object's whole surface list
+   *  (`objectSurfaces`: its own surfaces, then its placed template's). */
   readonly surfaceIndex: number;
   readonly surface: Surface;
 }
@@ -74,6 +76,7 @@ export function buildSlotStyleColors(
   const result = Float32Array.from(slotColors);
   let anyChange = false;
   const attributeCache = new Map<number, Readonly<Record<string, unknown>>>();
+  const surfaces = surfaceListCache(model);
 
   for (let slot = 0; slot < slotObjects.length; slot++) {
     const styleColor = resolveStyleColor(
@@ -83,6 +86,7 @@ export function buildSlotStyleColors(
       objectKeys,
       evaluate,
       attributeCache,
+      surfaces,
       [
         slotColors[slot * 3]!,
         slotColors[slot * 3 + 1]!,
@@ -108,6 +112,7 @@ function resolveStyleColor(
   objectKeys: ReadonlyArray<string>,
   evaluate: SurfaceStyleEvaluator,
   attributeCache: Map<number, Readonly<Record<string, unknown>>>,
+  surfaces: (object: CityObject) => ReadonlyArray<Surface>,
   base: RGB,
 ): RGB | null {
   const objectId = objectKeys[objIdx];
@@ -116,7 +121,7 @@ function resolveStyleColor(
   const object = model.objects[objectId];
   if (!object) return null;
 
-  const surface = object.surfaces[surfIdx];
+  const surface = surfaces(object)[surfIdx];
   if (!surface) return null;
 
   let attributes = attributeCache.get(objIdx);
@@ -129,4 +134,23 @@ function resolveStyleColor(
     { objectId, object, attributes },
     base,
   );
+}
+
+/**
+ * An object's whole surface list (`objectSurfaces`), kept for the object last
+ * asked about: an instance's slots are consecutive, so its template is placed
+ * once per pass rather than once per slot.
+ */
+export function surfaceListCache(model: {
+  readonly implicitTemplates?: CityModel["implicitTemplates"];
+}): (object: CityObject) => ReadonlyArray<Surface> {
+  let last: CityObject | null = null;
+  let list: ReadonlyArray<Surface> = [];
+  return (object) => {
+    if (object !== last) {
+      last = object;
+      list = objectSurfaces(object, model.implicitTemplates);
+    }
+    return list;
+  };
 }

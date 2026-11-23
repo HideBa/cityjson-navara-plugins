@@ -20,9 +20,10 @@ import type {
 import { toplevelCityObjectType } from "../citymodel/toplevelType";
 import {
   allowedLodSet,
-  selectedSurfaceLod,
+  selectedObjectLod,
   type LodSelection,
 } from "./lodSelection";
+import { objectSurfaces } from "../citymodel/implicitSurfaces";
 import { srgbToLinear } from "../styling/srgb";
 import {
   SURFACE_COLORS_LINEAR,
@@ -210,11 +211,12 @@ export function buildCityMeshArrays(
     // selection names the unlabelled rung and no labelled surface of this
     // object is in it (`lodSelection.ts`).
     const objectLod = allowedLods
-      ? selectedSurfaceLod(obj.surfaces, allowedLods)
+      ? selectedObjectLod(obj, model.implicitTemplates, allowedLods)
       : undefined;
     if (allowedLods && objectLod === undefined) continue;
-    for (let surfaceIdx = 0; surfaceIdx < obj.surfaces.length; surfaceIdx++) {
-      const surface = obj.surfaces[surfaceIdx]!;
+    const surfaces = objectSurfaces(obj, model.implicitTemplates);
+    for (let surfaceIdx = 0; surfaceIdx < surfaces.length; surfaceIdx++) {
+      const surface = surfaces[surfaceIdx]!;
       if (allowedLods && surface.lod !== objectLod) continue;
       const surfaceTexture =
         textureTheme !== null ? surface.texture?.[textureTheme] : undefined;

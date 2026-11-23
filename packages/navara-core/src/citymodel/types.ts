@@ -196,7 +196,9 @@ export interface CityObject {
   readonly objectType: string;
   /** Key-value attributes from the source data. */
   readonly attributes: Readonly<Record<string, unknown>>;
-  /** Extracted surfaces with semantic labels and real-world coordinates. */
+  /** The object's OWN surfaces, with semantic labels and real-world
+   *  coordinates. Its implicit geometry's template is not among them; see
+   *  {@link implicitGeometry}. */
   readonly surfaces: ReadonlyArray<Surface>;
   /** Axis-aligned bounding box of this object, or null if no geometry. */
   readonly bbox: BBox3 | null;
@@ -210,8 +212,10 @@ export interface CityObject {
   /** The object's addresses. Absent when the source carries none. */
   readonly address?: ReadonlyArray<CityAddress>;
   /** The object's (first) implicit geometry. Absent when it has none. Its
-   *  template, placed, IS part of {@link surfaces} (`implicitSurfaces.ts`), so
-   *  a reader that instances from this reference must not also draw those. */
+   *  template is NOT part of {@link surfaces}: a reader that means every
+   *  surface of the object asks `objectSurfaces` (`implicitSurfaces.ts`),
+   *  which lists the own surfaces first and the placed template after them.
+   *  {@link bbox} and {@link lod} already include the placed template. */
   readonly implicitGeometry?: ImplicitGeometryRef;
   /** Level of detail string from the source geometry (e.g. "2", "2.2"). */
   readonly lod: string | null;

@@ -23,7 +23,9 @@
 import {
   inheritedAttributes,
   srgbHexToLinear,
+  surfaceListCache,
   type CityObject,
+  type ImplicitTemplate,
   type SurfaceStyleEvaluator,
 } from "@cityjson/navara-core";
 import type { Selection } from "./selection";
@@ -55,9 +57,13 @@ export function computeStyleColors(
   objectKeys: readonly string[],
   lookup: (objectId: string) => CityObject | undefined,
   slotColors: Float32Array,
+  /** The templates the objects' implicit geometries name: a slot past an
+   *  object's own surfaces is one of its placed template's. */
+  implicitTemplates?: ReadonlyMap<number, ImplicitTemplate>,
 ): Float32Array | null {
   const result = Float32Array.from(slotColors);
   const attributeCache = new Map<number, Readonly<Record<string, unknown>>>();
+  const surfaces = surfaceListCache({ implicitTemplates });
   let anyChange = false;
 
   for (let slot = 0; slot < slotObjects.length; slot++) {
@@ -65,7 +71,7 @@ export function computeStyleColors(
     const surfIdx = slotSurfaces[slot]!;
     const objectId = objectKeys[objIdx];
     const object = objectId === undefined ? undefined : lookup(objectId);
-    const surface = object?.surfaces[surfIdx];
+    const surface = object ? surfaces(object)[surfIdx] : undefined;
     if (!object || objectId === undefined || !surface) continue;
     let attributes = attributeCache.get(objIdx);
     if (!attributes) {

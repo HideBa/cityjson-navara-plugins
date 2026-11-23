@@ -11,6 +11,7 @@
 import {
   computeFootprintArea,
   computeRoofMetrics,
+  objectSurfaces,
   type BBox3,
   type CityModel,
 } from "@cityjson/navara-core";
@@ -59,19 +60,22 @@ export function toObjectRecords(
     const bbox = reportBBoxes ? reportBBoxes.get(obj.id) : obj.bbox;
     if (!bbox) continue;
 
-    const roofMetrics = obj.surfaces
+    // Every surface of the object: its own, then its placed template's.
+    const surfaces = objectSurfaces(obj, model.implicitTemplates);
+    const roofMetrics = surfaces
       .filter((s) => s.type === "RoofSurface")
       .map((s) => ({ ...computeRoofMetrics(s), lod: s.lod }));
 
     // ONE pass over the surfaces for both the attribute keys the cell reports
     // and the LoD labels the contributor rule needs.
     const lods = new Set<string>();
-    for (const surface of obj.surfaces) {
+    for (const surface of surfaces) {
       for (const key of Object.keys(surface.attributes)) attrKeys.add(key);
       if (surface.lod) lods.add(surface.lod);
     }
 
-    const footprintAreaSqM = computeFootprintArea(obj) ?? 0;
+    const footprintAreaSqM =
+      computeFootprintArea(obj, model.implicitTemplates) ?? 0;
     const measuredHeight = obj.attributes.measuredHeight;
     const volumeCuM =
       typeof measuredHeight === "number"
@@ -84,7 +88,7 @@ export function toObjectRecords(
       attributes: obj.attributes,
       bbox,
       lod: obj.lod,
-      surfaceCount: obj.surfaces.length,
+      surfaceCount: surfaces.length,
       roofMetrics,
       geometryLods: [...lods],
       footprintAreaSqM,

@@ -22,6 +22,8 @@ import {
   localMetricFrameFromDescriptor,
   makeEnuFrame,
   createVertexPlacer,
+  objectSurfaces,
+  objectTemplate,
   type AppearanceTheme,
   resolveSurfaceColorsLinear,
   SURFACE_COLORS_LINEAR,
@@ -405,7 +407,13 @@ function cellTextures(
 function distinctLods(model: CityModel): string[] {
   const set = new Set<string>();
   for (const obj of Object.values(model.objects)) {
-    for (const surface of obj?.surfaces ?? []) {
+    if (!obj) continue;
+    for (const surface of obj.surfaces) {
+      if (surface.lod) set.add(surface.lod);
+    }
+    // A placed template's LoD is one of the object's.
+    for (const surface of objectTemplate(obj, model.implicitTemplates)
+      ?.surfaces ?? []) {
       if (surface.lod) set.add(surface.lod);
     }
   }
@@ -1061,7 +1069,11 @@ export function installStreamWorker(
               type: "surfaceData",
               id: msg.id,
               objectId: msg.objectId,
-              surfaces: obj.surfaces as unknown[],
+              // Every surface, the placed template's after the object's own.
+              surfaces: objectSurfaces(
+                obj,
+                cached.model.implicitTemplates,
+              ) as unknown[],
               // WHICH SPACE those rings are in. A bucket-placed cell was baked
               // in its own ENU frame before triangulation, so its cached rings
               // are local metres; say where zero is, rebuilt exactly as the

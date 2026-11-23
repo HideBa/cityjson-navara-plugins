@@ -538,6 +538,7 @@ export class CityModelMesh {
           this.arrays.objectKeys,
           (objectId) => this.model.objects[objectId],
           this.arrays.slotColors,
+          this.model.implicitTemplates,
         )
       : null;
     this.style.setColors(this.styleColors ?? this.arrays.slotColors);

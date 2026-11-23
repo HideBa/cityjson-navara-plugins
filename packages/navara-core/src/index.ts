@@ -162,8 +162,17 @@ export {
 export type { MeshCell, PartitionedArrays } from "./geometry/partitionCells";
 export { partitionCells } from "./geometry/partitionCells";
 export {
+  objectSurfaceAt,
+  objectSurfaceCount,
+  objectSurfaces,
+  objectTemplate,
+  objectWithSurfaces,
+  placeImplicitSurface,
   placeImplicitSurfaces,
-  withImplicitSurfaces,
+  placedBBox,
+  placeVertex,
+  withImplicitBounds,
+  type ImplicitTemplates,
 } from "./citymodel/implicitSurfaces";
 export type { CompiledStyle, StyleExpression } from "./styling/layerStyle";
 export {
@@ -206,7 +215,10 @@ export type {
   SurfaceInfo,
   SurfaceStyleEvaluator,
 } from "./styling/buildStyleColors";
-export { buildSlotStyleColors } from "./styling/buildStyleColors";
+export {
+  buildSlotStyleColors,
+  surfaceListCache,
+} from "./styling/buildStyleColors";
 export {
   buildSlotRuleColors,
   compileRuleEvaluator,

@@ -71,6 +71,11 @@ export function bucketFeatures(
       bbox: meta.bbox,
       vertexCount: 0,
       objects,
+      // A source's templates are one map for all its models: an object
+      // keeps only its reference, so its cell must carry what it names.
+      ...(meta.implicitTemplates
+        ? { implicitTemplates: meta.implicitTemplates }
+        : {}),
     });
   }
   return result;
