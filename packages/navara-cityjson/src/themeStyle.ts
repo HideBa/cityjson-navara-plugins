@@ -16,10 +16,14 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
   LineBasicMaterial,
   LineSegments,
   type Mesh,
   type MeshLambertMaterial,
+  type Sphere,
+  type WebGLProgramParametersWithUniforms,
 } from "three";
 import { buildCityEdgeSegments } from "@cityjson/navara-core";
 
@@ -37,6 +41,47 @@ export interface ThemeStyle {
   readonly tintRGB?: readonly [number, number, number]; // linear, unclamped, only for "tint"
   readonly edges: ThemeEdgeStyle | null;
 }
+
+/**
+ * One instanced template's share of the outline: its triangles in its own
+ * frame, and the matrices of the instances drawn (16 each, column-major,
+ * into the mesh's space).
+ */
+export interface InstancedEdgeSource {
+  readonly positions: Float32Array;
+  readonly indices: Uint16Array | Uint32Array;
+  readonly matrices: Float32Array;
+  readonly count: number;
+  /** Bounds of the instances, in the mesh's space. */
+  readonly bounds: Sphere | null;
+}
+
+/**
+ * A line material that places each vertex by an instanced `cityEdgeMatrix`:
+ * a template's edges drawn once per instance. The patch lives on the
+ * prototype, as the city material's does.
+ */
+export class CityInstancedEdgeMaterial extends LineBasicMaterial {}
+CityInstancedEdgeMaterial.prototype.onBeforeCompile = function (
+  shader: WebGLProgramParametersWithUniforms,
+): void {
+  shader.vertexShader = shader.vertexShader
+    .replace(
+      "#include <common>",
+      "#include <common>\nattribute mat4 cityEdgeMatrix;",
+    )
+    .replace(
+      "#include <begin_vertex>",
+      "#include <begin_vertex>\ntransformed = (cityEdgeMatrix * vec4(transformed, 1.0)).xyz;",
+    );
+};
+CityInstancedEdgeMaterial.prototype.customProgramCacheKey =
+  function (): string {
+    return "city-instanced-edges-1";
+  };
+
+/** A template's edge segments, extracted once per template array. */
+const templateSegments = new WeakMap<Float32Array, Float32Array>();
 
 /** The plugin's own default: vertex colours, no edges — the state every mesh
  *  starts in until a `setThemeStyle`. The app's photoreal theme is NOT this
@@ -88,15 +133,21 @@ function writeEdgeColor(target: Color, edges: ThemeEdgeStyle): void {
 export class ThemeStyleController {
   private style: ThemeStyle = DEFAULT_THEME_STYLE;
   private edges: LineSegments<BufferGeometry, LineBasicMaterial> | null = null;
+  /** One line per instanced template with a drawn instance. */
+  private instanceEdges: LineSegments<BufferGeometry, LineBasicMaterial>[] = [];
 
   /**
    * @param isTriangleDrawn which triangles the outline covers; the mesh's
    *   hidden slots are left out, so hiding an object outlines what remains.
    *   Every triangle when absent.
+   * @param instancedEdges the mesh's instanced templates, each with the
+   *   instances drawn now; their edges are extracted once per template and
+   *   drawn once per instance.
    */
   constructor(
     private readonly mesh: Mesh,
     private readonly isTriangleDrawn?: (triangle: number) => boolean,
+    private readonly instancedEdges?: () => ReadonlyArray<InstancedEdgeSource>,
   ) {}
 
   /** The style currently applied — `DEFAULT_THEME_STYLE` until one is set. */
@@ -166,8 +217,12 @@ export class ThemeStyleController {
     }
     // Recolour rather than rebuild: the segments depend only on the geometry,
     // and extracting them is O(triangles).
-    if (this.edges) writeEdgeColor(this.edges.material.color, edges);
-    else this.buildEdges(edges);
+    if (this.edges) {
+      writeEdgeColor(this.edges.material.color, edges);
+      for (const line of this.instanceEdges) {
+        writeEdgeColor(line.material.color, edges);
+      }
+    } else this.buildEdges(edges);
   }
 
   private buildEdges(edges: ThemeEdgeStyle): void {
@@ -210,9 +265,59 @@ export class ThemeStyleController {
     line.matrixWorldNeedsUpdate = false;
     this.mesh.add(line);
     this.edges = line;
+    this.buildInstanceEdges(edges);
+  }
+
+  private buildInstanceEdges(edges: ThemeEdgeStyle): void {
+    for (const source of this.instancedEdges?.() ?? []) {
+      if (source.count === 0) continue;
+      let segments = templateSegments.get(source.positions);
+      if (!segments) {
+        segments = buildCityEdgeSegments(
+          source.positions,
+          undefined,
+          undefined,
+          source.indices,
+        );
+        templateSegments.set(source.positions, segments);
+      }
+      if (segments.length === 0) continue;
+      const geometry = new InstancedBufferGeometry();
+      geometry.setAttribute("position", new BufferAttribute(segments, 3));
+      // The finite normal the MRT pass needs; see `buildEdges`.
+      const normals = new Float32Array(segments.length);
+      for (let i = 2; i < normals.length; i += 3) normals[i] = 1;
+      geometry.setAttribute("normal", new BufferAttribute(normals, 3));
+      geometry.setAttribute(
+        "cityEdgeMatrix",
+        new InstancedBufferAttribute(source.matrices, 16),
+      );
+      geometry.instanceCount = source.count;
+      // Three bounds the template's own segments; the instances are
+      // elsewhere, so the culling sphere is theirs.
+      if (source.bounds) geometry.boundingSphere = source.bounds.clone();
+      const material = new CityInstancedEdgeMaterial();
+      writeEdgeColor(material.color, edges);
+      const line = new LineSegments<BufferGeometry, LineBasicMaterial>(
+        geometry,
+        material,
+      );
+      line.name = `${this.mesh.name}:instanceEdges`;
+      line.matrixAutoUpdate = false;
+      line.matrixWorld.copy(this.mesh.matrixWorld);
+      line.matrixWorldNeedsUpdate = false;
+      this.mesh.add(line);
+      this.instanceEdges.push(line);
+    }
   }
 
   private dropEdges(): void {
+    for (const instanced of this.instanceEdges) {
+      this.mesh.remove(instanced);
+      instanced.geometry.dispose();
+      instanced.material.dispose();
+    }
+    this.instanceEdges = [];
     const line = this.edges;
     if (!line) return;
     this.edges = null;

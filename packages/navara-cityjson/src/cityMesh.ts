@@ -36,6 +36,7 @@ import type { EcefRay, RaycastHit, SurfaceRef } from "./pickTypes";
 import { ThemeStyleController, type ThemeStyle } from "./themeStyle";
 import { buildGroupMaterials, type TextureCache } from "./texturedMaterials";
 import { drawnTriangleCount, hiddenObjectMask } from "./slotVisibility";
+import { InstancedTemplateChildren } from "./instancedTemplates";
 
 export interface AddCityMeshArraysOptions {
   readonly id: string;
@@ -130,6 +131,8 @@ export class CityMeshArraysMesh {
   private readonly style: SlotStyle;
   private readonly depthMaterial: CityStyleDepthMaterial;
   private readonly theme: ThemeStyleController;
+  /** The cell's instanced templates, one `InstancedMesh` child each. */
+  private readonly instances: InstancedTemplateChildren;
   private readonly textures: TextureCache | null;
   private readonly shadowMaterials: ShadowMaterialHooks;
   private hiddenTypes: ReadonlySet<string> = new Set();
@@ -158,10 +161,6 @@ export class CityMeshArraysMesh {
     );
     this.style.setColors(options.arrays.slotColors);
     this.drawnTriangles = options.arrays.triangleCount;
-    if (options.hiddenTypes?.length) {
-      this.hiddenTypes = new Set(options.hiddenTypes);
-      this.applyHidden();
-    }
     const material = createCityMaterial(this.style.uniforms);
     this.object3d = new Mesh(
       geometryFromMeshArrays(options.arrays),
@@ -195,6 +194,21 @@ export class CityMeshArraysMesh {
     this.object3d.matrixWorldNeedsUpdate = false;
     this.object3d.castShadow = true;
     this.object3d.receiveShadow = true;
+    // After the placement above, which the children copy; a cell's frame
+    // never changes afterwards.
+    this.instances = new InstancedTemplateChildren(
+      this.object3d,
+      this.depthMaterial,
+    );
+    this.instances.sync(options.arrays.instanced, material);
+    // Navara culls the root on its sphere: it holds the instances too.
+    if (this.object3d.geometry.boundingSphere) {
+      this.instances.extendBounds(this.object3d.geometry.boundingSphere);
+    }
+    if (options.hiddenTypes?.length) {
+      this.hiddenTypes = new Set(options.hiddenTypes);
+      this.applyHidden();
+    }
     // Built after the placement above: the edge child copies the mesh's
     // matrixWorld when it is created, and a cell's frame never changes
     // afterwards.
@@ -202,6 +216,7 @@ export class CityMeshArraysMesh {
       this.object3d,
       (t) =>
         !this.style.isHidden(this.arrays.slots[this.arrays.indices[t * 3]!]!),
+      () => this.instances.edgeSources((slot) => this.style.isHidden(slot)),
     );
     if (this.textures) {
       // One material per texture group (`buildGroupMaterials`), same
@@ -214,6 +229,12 @@ export class CityMeshArraysMesh {
         this.style.uniforms,
       );
       this.object3d.material = grouped;
+      // An instance draws with an untextured group's material: the worker
+      // bakes the instances of a cell that has none.
+      const untextured = (options.arrays.textureGroups ?? []).findIndex(
+        (g) => g.textureIndex < 0,
+      );
+      this.instances.setMaterial(grouped[Math.max(untextured, 0)]!);
       for (const m of grouped) this.shadowMaterials.register(m);
       this.shadowMaterials.unregister(plain);
       plain.dispose();
@@ -286,12 +307,9 @@ export class CityMeshArraysMesh {
       null,
     );
     this.style.setHidden(hidden);
-    this.drawnTriangles = drawnTriangleCount(
-      indices,
-      slots,
-      slotObjects,
-      hidden,
-    );
+    this.drawnTriangles =
+      drawnTriangleCount(indices, slots, slotObjects, hidden) +
+      this.instances.drawnTriangles(slotObjects, hidden);
   }
 
   /** The style texel of `slot`, sRGB bytes and flags, for tests. */
@@ -335,13 +353,15 @@ export class CityMeshArraysMesh {
       0,
       Infinity,
     );
-    // `false`: the mesh's only children are its edge lines, and a line hit
-    // must never answer for a surface. Hits come back sorted near-to-far, and
-    // a hidden slot is still in the geometry, so the first DRAWN face is this
+    // The mesh and its instances, never its edge lines: a line hit must
+    // never answer for a surface. Hits come back sorted near-to-far, and a
+    // hidden slot is still in the geometry, so the first DRAWN face is this
     // mesh's answer; `distance` lets the caller compare across cells.
-    for (const hit of raycaster.intersectObject(this.object3d, false)) {
+    const meshes = [this.object3d, ...this.instances.objects];
+    for (const hit of raycaster.intersectObjects(meshes, false)) {
       if (!hit.face) continue;
-      const slot = this.arrays.slots[hit.face.a]!;
+      const slot =
+        this.instances.slotOfHit(hit) ?? this.arrays.slots[hit.face.a]!;
       if (this.style.isHidden(slot)) continue;
       return {
         objectIndex: this.arrays.slotObjects[slot]!,
@@ -363,7 +383,8 @@ export class CityMeshArraysMesh {
     if (this.pickStrategy !== "pickable-wrapper") return [];
     const map: SurfaceRef[] = [];
     const { indices, slots, slotObjects, slotSurfaces } = this.arrays;
-    for (let t = 0; t < this.arrays.triangleCount; t++) {
+    // The cell's own triangles: an instance has no batch id of its own.
+    for (let t = 0; t < indices.length / 3; t++) {
       const slot = slots[indices[t * 3]!]!;
       map.push({
         objectIndex: slotObjects[slot]!,
@@ -375,6 +396,7 @@ export class CityMeshArraysMesh {
 
   dispose(): void {
     this.theme.dispose();
+    this.instances.dispose();
     this.object3d.geometry.dispose();
     const material = this.object3d.material;
     // Unregister from the shadow registry FIRST, then dispose, so the

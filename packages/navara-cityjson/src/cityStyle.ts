@@ -2,7 +2,9 @@
  * The style lookup texture and the city material that reads it.
  *
  * Every drawn surface is a SLOT: a vertex attribute (`citySlot`) names it, and
- * one RGBA8 texel per slot says how it looks. RGB is its colour, stored sRGB
+ * one RGBA8 texel per slot says how it looks. An instanced template's slot is
+ * `citySlot + cityInstanceSlot`, its surface's ordinal plus an instanced
+ * attribute naming the instance's first slot. RGB is its colour, stored sRGB
  * (the texture is `SRGBColorSpace`, so the GPU decodes it to linear on fetch);
  * A is a bit set of flags, read linear. Restyling a layer writes texels,
  * highlighting writes flags, and neither touches a vertex buffer: on Delft a
@@ -56,7 +58,7 @@ export const STYLE_TEXTURE_WIDTH = 1024;
 const RANGED_MIN_TEXELS = 16_384;
 
 /** Bumped whenever the shader patch changes, so no cached program is reused. */
-const PATCH_VERSION = "city-style-5";
+const PATCH_VERSION = "city-style-6";
 
 function linearToSrgbByte(c: number): number {
   const v = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
@@ -380,9 +382,17 @@ function srgbByteToLinear(byte: number): number {
 const VERTEX_SLOT_PARS = /* glsl */ `
 // An integer input: three binds a Uint32Array with vertexAttribIPointer.
 attribute uint citySlot;
+// An instanced template: citySlot is the surface's ordinal within the
+// template and this the slot of the instance's first surface.
+#ifdef USE_INSTANCING
+attribute uint cityInstanceSlot;
+#endif
 uniform highp sampler2D cityStyleTex;
 vec4 cityStyleTexel() {
   int i = int(citySlot);
+#ifdef USE_INSTANCING
+  i += int(cityInstanceSlot);
+#endif
   int w = textureSize(cityStyleTex, 0).x;
   return texelFetch(cityStyleTex, ivec2(i % w, i / w), 0);
 }

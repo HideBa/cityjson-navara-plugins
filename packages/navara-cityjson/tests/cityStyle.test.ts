@@ -180,6 +180,30 @@ describe("CityStyleMaterial", () => {
     expect(shader.vertexShader).toMatch(/attribute uint citySlot;/);
   });
 
+  it("adds an instance's slot base under USE_INSTANCING, in the lit and depth material", () => {
+    const uniforms = createStyleUniforms(
+      new CityStyleTexture(4),
+      DEFAULT_HIGHLIGHT_RGB,
+    );
+    const lit = lambertShader();
+    new CityStyleMaterial(uniforms).onBeforeCompile(lit, renderer);
+    const depth = {
+      vertexShader: ShaderLib.depth.vertexShader,
+      fragmentShader: ShaderLib.depth.fragmentShader,
+      uniforms: {},
+    } as unknown as WebGLProgramParametersWithUniforms;
+    new CityStyleDepthMaterial(uniforms).onBeforeCompile(depth, renderer);
+    for (const shader of [lit, depth]) {
+      // An integer input, declared only where three binds instances.
+      expect(shader.vertexShader).toMatch(
+        /#ifdef USE_INSTANCING\s+attribute uint cityInstanceSlot;\s+#endif/,
+      );
+      expect(shader.vertexShader).toMatch(
+        /#ifdef USE_INSTANCING\s+i \+= int\(cityInstanceSlot\);\s+#endif/,
+      );
+    }
+  });
+
   it("keeps the patch when an instance handler is deleted (the shadow registry's rollback)", () => {
     const m = material();
     m.onBeforeCompile = () => {};

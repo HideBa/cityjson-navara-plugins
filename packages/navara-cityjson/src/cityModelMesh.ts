@@ -64,6 +64,7 @@ import { resolveCityColors, type ResolvedCityColors } from "./cityColors";
 import type { Selection, SurfaceSelection } from "./selection";
 import { ThemeStyleController, type ThemeStyle } from "./themeStyle";
 import { drawnTriangleCount, hiddenObjectMask } from "./slotVisibility";
+import { InstancedTemplateChildren } from "./instancedTemplates";
 import {
   buildGroupMaterials,
   defaultTextureSource,
@@ -190,6 +191,8 @@ export class CityModelMesh {
    *  one itself; {@link cellMeshes} draw the rest, one child each. */
   private cells: readonly MeshCell[] = [];
   private readonly cellMeshes: Mesh[] = [];
+  /** The build's instanced templates, one `InstancedMesh` child each. */
+  private readonly instances: InstancedTemplateChildren;
   /** The style texture every material of this mesh reads (`cityStyle.ts`):
    *  colours, highlight and the texture mask are writes into it. */
   private readonly style: SlotStyle;
@@ -249,7 +252,6 @@ export class CityModelMesh {
 
     this.arrays = this.buildArrays();
     this.style = new SlotStyle(this.arrays, this.colors);
-    this.applyHidden();
 
     const material = createCityMaterial(this.style.uniforms);
     this.object3d = new Mesh(
@@ -271,13 +273,21 @@ export class CityModelMesh {
     this.object3d.userData.layerId = this.id;
     this.object3d.castShadow = true;
     this.object3d.receiveShadow = true;
+    this.instances = new InstancedTemplateChildren(
+      this.object3d,
+      this.depthMaterial,
+    );
     this.syncCells();
+    // After the instances exist: their triangles count as drawn.
+    this.applyHidden();
     this.applyPlacement();
     // After `applyPlacement`: the theme's edge child copies the mesh's
     // matrixWorld when it builds, and every later placement change runs
     // through `rebuildGeometry` -> `theme.geometryReplaced()`.
-    this.theme = new ThemeStyleController(this.object3d, (t) =>
-      this.isTriangleDrawn(t),
+    this.theme = new ThemeStyleController(
+      this.object3d,
+      (t) => this.isTriangleDrawn(t),
+      () => this.instances.edgeSources((slot) => this.style.isHidden(slot)),
     );
     // A texture theme swaps the single material for one per image group.
     this.applyMaterials();
@@ -359,6 +369,22 @@ export class CityModelMesh {
       this.object3d.add(mesh);
       this.cellMeshes.push(mesh);
     });
+    this.instances.sync(this.arrays.instanced, this.instancedMaterial());
+    // The root keeps the whole layer's bounds, instances included.
+    if (this.geometry.boundingSphere) {
+      this.instances.extendBounds(this.geometry.boundingSphere);
+    }
+  }
+
+  /** What an instance draws with: the plain material, or under a texture
+   *  theme the material of an untextured group (the build bakes the
+   *  instances when there is none). */
+  private instancedMaterial(): Material {
+    const material = this.object3d.material;
+    if (!Array.isArray(material)) return material;
+    const groups = this.arrays.textureGroups ?? [];
+    const untextured = groups.findIndex((g) => g.textureIndex < 0);
+    return material[untextured >= 0 ? untextured : 0]!;
   }
 
   /** The ENU frame, its ECEF matrix and the offset baked into both, for
@@ -387,6 +413,7 @@ export class CityModelMesh {
     for (const mesh of this.cellMeshes) {
       mesh.matrixWorld.copy(this.placement.matrixWorld);
     }
+    this.instances?.syncMatrixWorld();
   }
 
   private get geometry(): BufferGeometry {
@@ -439,6 +466,7 @@ export class CityModelMesh {
    *  index is its index in the whole build. */
   private shareMaterials(): void {
     for (const mesh of this.cellMeshes) mesh.material = this.object3d.material;
+    this.instances.setMaterial(this.instancedMaterial());
   }
 
   /** Unregister from the shadow registry FIRST, then dispose, so the
@@ -504,12 +532,9 @@ export class CityModelMesh {
       this.visibleObjectIds,
     );
     this.style.setHidden(hidden);
-    this.drawnTriangles = drawnTriangleCount(
-      indices,
-      slots,
-      slotObjects,
-      hidden,
-    );
+    this.drawnTriangles =
+      drawnTriangleCount(indices, slots, slotObjects, hidden) +
+      this.instances.drawnTriangles(slotObjects, hidden);
   }
 
   /** Whether triangle `t` is drawn, i.e. its slot is not hidden. */
@@ -651,8 +676,24 @@ export class CityModelMesh {
     // The attribute wraps `this.arrays.positions` (`cityMeshGeometry.ts`).
     raisePositionsInEnu(position.array as Float32Array, oldFrame, delta);
     position.needsUpdate = true;
+    // Each instance's translation is a placed point like any vertex; its
+    // axes turn by ~N/R, as the normals do, which nothing shows.
+    for (const entry of this.arrays.instanced ?? []) {
+      const at = new Float32Array(entry.count * 3);
+      for (let i = 0; i < entry.count; i++) {
+        at.set(entry.matrices.subarray(i * 16 + 12, i * 16 + 15), i * 3);
+      }
+      raisePositionsInEnu(at, oldFrame, delta);
+      for (let i = 0; i < entry.count; i++) {
+        entry.matrices.set(at.subarray(i * 3, i * 3 + 3), i * 16 + 12);
+      }
+    }
+    this.instances.matricesChanged();
     // Navara frustum-culls on the sphere; a raycast may have cached the box.
     geometry.computeBoundingSphere();
+    if (geometry.boundingSphere) {
+      this.instances.extendBounds(geometry.boundingSphere);
+    }
     if (geometry.boundingBox) geometry.computeBoundingBox();
     this.cellMeshes.forEach((mesh, i) =>
       computeCellBounds(mesh.geometry, this.cells[i + 1]!),
@@ -773,12 +814,15 @@ export class CityModelMesh {
 
   /** The surface a vertex belongs to, through its slot. */
   private surfaceAt(vertexIndex: number): SurfaceRef | null {
-    const { slots, slotObjects, slotSurfaces } = this.arrays;
+    const { slots } = this.arrays;
     if (vertexIndex < 0 || vertexIndex >= slots.length) return null;
-    const slot = slots[vertexIndex]!;
+    return this.surfaceOfSlot(slots[vertexIndex]!);
+  }
+
+  private surfaceOfSlot(slot: number): SurfaceRef {
     return {
-      objectIndex: slotObjects[slot]!,
-      surfaceIndex: slotSurfaces[slot]!,
+      objectIndex: this.arrays.slotObjects[slot]!,
+      surfaceIndex: this.arrays.slotSurfaces[slot]!,
     };
   }
 
@@ -799,17 +843,22 @@ export class CityModelMesh {
       0,
       Infinity,
     );
-    // The root and its cells, never the edge lines: a line hit must never
-    // answer for the surface under the cursor. Each cell's bounds prune the
-    // cells the ray misses. Nearest first; a hidden slot is still in the
-    // geometry, so it is skipped, not hit.
-    const meshes = [this.object3d, ...this.cellMeshes];
+    // The root, its cells and its instances, never the edge lines: a line
+    // hit must never answer for the surface under the cursor. Each child's
+    // bounds prune the ones the ray misses. Nearest first; a hidden slot is
+    // still in the geometry, so it is skipped, not hit. An instance names
+    // its slot through `instanceId`.
+    const meshes = [
+      this.object3d,
+      ...this.cellMeshes,
+      ...this.instances.objects,
+    ];
     for (const hit of raycaster.intersectObjects(meshes, false)) {
-      if (!hit.face || this.style.isHidden(this.arrays.slots[hit.face.a]!)) {
-        continue;
-      }
-      const ref = this.surfaceAt(hit.face.a);
-      return ref ? { ...ref, distance: hit.distance } : null;
+      if (!hit.face) continue;
+      const slot =
+        this.instances.slotOfHit(hit) ?? this.arrays.slots[hit.face.a]!;
+      if (this.style.isHidden(slot)) continue;
+      return { ...this.surfaceOfSlot(slot), distance: hit.distance };
     }
     return null;
   }
@@ -845,8 +894,9 @@ export class CityModelMesh {
    *  under the own-raycast strategy so nothing pays for it. */
   batchIdMap(): ReadonlyArray<SurfaceRef> {
     if (this.pickStrategy !== "pickable-wrapper") return [];
+    // The build's own triangles: an instance has no batch id of its own.
     const map: SurfaceRef[] = [];
-    for (let t = 0; t < this.arrays.triangleCount; t++) {
+    for (let t = 0; t < this.arrays.indices.length / 3; t++) {
       map.push(this.surfaceAt(this.arrays.indices[t * 3]!)!);
     }
     return map;
@@ -879,6 +929,7 @@ export class CityModelMesh {
 
   dispose(): void {
     this.theme.dispose();
+    this.instances.dispose();
     for (const mesh of this.cellMeshes) mesh.geometry.dispose();
     this.geometry.dispose();
     this.textures?.dispose();

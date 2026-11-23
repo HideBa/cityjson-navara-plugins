@@ -400,3 +400,70 @@ describe("CityMeshArraysMesh lighting", () => {
     expect(dispose).toHaveBeenCalled();
   });
 });
+
+describe("CityMeshArraysMesh instanced templates", () => {
+  /** The cell's triangle, plus a 2 m square template instanced at (50, 0)
+   *  and (80, 0), each its object's surface 1 (after one own surface). */
+  function withInstances(): CityMeshArrays {
+    const base = arrays();
+    return {
+      ...base,
+      objectKeys: ["B1", "T1", "T2"],
+      objectTypes: ["Building", "SolitaryVegetationObject", "Bridge"],
+      triangleCount: 1 + 2 * 2,
+      slotObjects: Uint32Array.from([0, 1, 2]),
+      slotSurfaces: Uint32Array.from([2, 1, 1]),
+      slotTextures: Int32Array.from([-1, -1, -1]),
+      slotColors: new Float32Array(9).fill(0.25),
+      instanced: [
+        {
+          templateId: 0,
+          positions: Float32Array.from([
+            -1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0,
+          ]),
+          normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]),
+          indices: Uint16Array.from([0, 1, 2, 0, 2, 3]),
+          vertexSurface: new Uint32Array(4),
+          surfaceIndices: Uint32Array.from([0]),
+          triangleCount: 2,
+          count: 2,
+          matrices: Float32Array.from([
+            ...new Matrix4().makeTranslation(50, 0, 0).elements,
+            ...new Matrix4().makeTranslation(80, 0, 0).elements,
+          ]),
+          slotBase: Uint32Array.from([1, 2]),
+        },
+      ],
+    };
+  }
+
+  function rayOnto(x: number) {
+    const m = new Matrix4().fromArray(frame.matrix);
+    return {
+      origin: new Vector3(x + 0.2, 0.3, 100).applyMatrix4(m),
+      direction: new Vector3(0, 0, -1).transformDirection(m),
+    };
+  }
+
+  it("draws, picks and hides an instance through its slot", () => {
+    const mesh = new CityMeshArraysMesh(opts({ arrays: withInstances() }));
+    expect(mesh.triangleCount()).toBe(5);
+    expect(mesh.resolveRaycast(rayOnto(50))).toMatchObject({
+      objectIndex: 1,
+      surfaceIndex: 1,
+    });
+    expect(mesh.resolveRaycast(rayOnto(80))).toMatchObject({ objectIndex: 2 });
+    mesh.setHiddenTypes(["Bridge"]);
+    expect(mesh.resolveRaycast(rayOnto(80))).toBeNull();
+    expect(mesh.triangleCount()).toBe(3);
+    expect(mesh.styleTexel(2)[3] & SLOT_HIDDEN).toBe(SLOT_HIDDEN);
+    // The root is bounded by its instances too: Navara culls on it.
+    expect(
+      mesh.object3d.geometry.boundingSphere!.containsPoint(
+        new Vector3(80, 0, 0),
+      ),
+    ).toBe(true);
+    mesh.dispose();
+    expect(mesh.object3d.children).toHaveLength(0);
+  });
+});
