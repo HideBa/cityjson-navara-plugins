@@ -52,4 +52,14 @@ describe("entryToArrays", () => {
     expect(arrays.objectKeys).toBe(e.geometry.objectKeys);
     expect(arrays.triangleCount).toBe(1);
   });
+
+  it("passes the instanced entries through by reference", () => {
+    const e = entry(null);
+    const instanced: NonNullable<CellEntry["geometry"]["instanced"]> = [];
+    const arrays = entryToArrays({
+      ...e,
+      geometry: { ...e.geometry, instanced },
+    });
+    expect(arrays.instanced).toBe(instanced);
+  });
 });

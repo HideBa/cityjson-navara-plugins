@@ -45,7 +45,11 @@ import {
   RESIDENT_TRIANGLE_BUDGET,
   SETTLE_MS,
 } from "./constants";
-import type { AdmissionError, StreamHeader } from "./streamSourceAdapter";
+import type {
+  AdmissionError,
+  OpenRequest,
+  StreamHeader,
+} from "./streamSourceAdapter";
 import { cornerRays, type PickRaySource } from "./navaraRays";
 import {
   attachSettleController,
@@ -157,6 +161,10 @@ export interface OpenStreamOptions {
    *  over the plugin's `colors` option; the palette travels to the worker in
    *  `open`. Unrelated to `appearance`, which names a theme the DATA carries. */
   readonly colors?: CityColors;
+  /** Where the source's implicit-geometry templates are, when its format
+   *  keeps them in a file of their own (a CityParquet package's
+   *  `implicit_geometries.parquet`); the worker reads it once per open. */
+  readonly implicitGeometries?: OpenRequest["implicitGeometries"];
 }
 
 /** The ambient timers, resolved at call time so a test's fake clock (installed
@@ -690,6 +698,9 @@ export class StreamLayerRegistry {
       sourceKey: opts.id,
       heightOffset,
       surfaceColors,
+      ...(opts.implicitGeometries
+        ? { implicitGeometries: opts.implicitGeometries }
+        : {}),
     });
     if (resp.type === "error") throw new Error(resp.message);
     if (resp.type !== "opened") {

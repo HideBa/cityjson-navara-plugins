@@ -116,8 +116,31 @@ export function cellStatsFromGeometry(
       (g.ruleColors?.byteLength ?? 0) +
       // The style texture the mesh builds: one RGBA8 texel per slot.
       g.slotObjects.length * 4 +
-      (g.uvs?.byteLength ?? 0),
+      (g.uvs?.byteLength ?? 0) +
+      instancedBytes(g),
   };
+}
+
+/** The instanced entries' arrays, a template array the entries share counted
+ *  once (the main thread uploads it once). */
+function instancedBytes(g: CellGeometry): number {
+  const seen = new Set<ArrayBufferView>();
+  let bytes = 0;
+  const add = (a: ArrayBufferView) => {
+    if (seen.has(a)) return;
+    seen.add(a);
+    bytes += a.byteLength;
+  };
+  for (const e of g.instanced ?? []) {
+    add(e.positions);
+    add(e.normals);
+    add(e.indices);
+    add(e.vertexSurface);
+    add(e.surfaceIndices);
+    add(e.matrices);
+    add(e.slotBase);
+  }
+  return bytes;
 }
 
 export interface PlanCommitInput {

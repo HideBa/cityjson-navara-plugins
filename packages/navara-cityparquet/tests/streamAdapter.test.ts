@@ -278,6 +278,42 @@ describe("createCityParquetSourceAdapter — select", () => {
     expect(models[0]!.vertexCount).toBeGreaterThan(0);
   });
 
+  it("reads the implicit_geometries sidecar once per open and hands its templates to every model", async () => {
+    const file = await readFile(
+      fileURLToPath(
+        new URL(
+          "./fixtures/rs-minimal-implicit-cityparquet/implicit_geometries.parquet",
+          import.meta.url,
+        ),
+      ),
+    );
+    let reads = 0;
+    class Sidecar extends Blob {
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        reads++;
+        return super.arrayBuffer();
+      }
+    }
+    const adapter = createCityParquetSourceAdapter();
+    await adapter.open({
+      ...openReq({ blob: await blobOf(MULTIGROUP) }),
+      implicitGeometries: { blob: new Sidecar([new Uint8Array(file)]) },
+    });
+    const select = () =>
+      collect(
+        adapter.select(COPY_9_BOX, {
+          lod: "2.2",
+          signal: new AbortController().signal,
+        }),
+      );
+    const models = [...(await select()), ...(await select())];
+    expect(models.length).toBeGreaterThan(0);
+    const templates = models[0]!.implicitTemplates;
+    expect(templates?.size).toBe(3);
+    for (const m of models) expect(m.implicitTemplates).toBe(templates);
+    expect(reads).toBe(1);
+  });
+
   it("reads geometry up to the requested LoD only", async () => {
     const adapter = createCityParquetSourceAdapter();
     await adapter.open(openReq({ blob: await blobOf(MULTIGROUP) }));

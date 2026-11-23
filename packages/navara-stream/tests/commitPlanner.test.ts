@@ -142,6 +142,28 @@ describe("cellStatsFromGeometry", () => {
     const without = cellStatsFromGeometry({ ...g, ruleColors: null });
     expect(withRule.bytes - without.bytes).toBe(12);
   });
+  it("counts an instanced template's arrays once, however many entries share them", () => {
+    const shared = {
+      positions: new Float32Array(9), // 36 B
+      normals: new Float32Array(9), // 36 B
+      indices: new Uint32Array(3), // 12 B
+      vertexSurface: new Uint32Array(3), // 12 B
+      surfaceIndices: new Uint32Array(1), // 4 B
+    };
+    const one = (slot: number) => ({
+      templateId: 0,
+      ...shared,
+      triangleCount: 1,
+      count: 1,
+      matrices: new Float32Array(16), // 64 B
+      slotBase: Uint32Array.of(slot), // 4 B
+    });
+    const g = geom(1);
+    const stats = cellStatsFromGeometry({ ...g, instanced: [one(0), one(1)] });
+    expect(stats.bytes - cellStatsFromGeometry(g).bytes).toBe(
+      36 + 36 + 12 + 12 + 4 + 2 * (64 + 4),
+    );
+  });
 });
 
 // ---------------------------------------------------------------------

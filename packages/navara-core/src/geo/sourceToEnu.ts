@@ -312,6 +312,11 @@ function enuBoxOfGeodeticBox(
  * across a closed shell) rather than a box centre. That is the follow-up in
  * `docs/roadmap.md`.
  *
+ * An implicit geometry's reference point is converted with the rings; its
+ * template is taken as metres east, north and up about that point, so the
+ * build places it with the cell frame's axes (within a cell their rotation
+ * from the point's own axes is a fraction of a millimetre per metre).
+ *
  * Objects are replaced, not mutated (a `CityObject` is immutable), so a caller
  * that must keep the geographic model passes a shallow copy of the record.
  *
@@ -346,6 +351,24 @@ export function geodeticRingsToEnu(
         }),
       ),
     }));
-    objects[id] = { ...object, surfaces, bbox: box };
+    // An implicit geometry's reference point is a geodetic vertex like any
+    // other; its template stays metres east, north and up about it.
+    const ref = object.implicitGeometry;
+    let implicitGeometry = ref;
+    if (ref) {
+      const [lng, lat, z] = ref.referencePoint;
+      const h = z + heightOffset;
+      assertGeographic(lng, lat, h, id);
+      implicitGeometry = {
+        ...ref,
+        referencePoint: geodeticToEnu(lng, lat, h, frame),
+      };
+    }
+    objects[id] = {
+      ...object,
+      surfaces,
+      bbox: box,
+      ...(implicitGeometry ? { implicitGeometry } : {}),
+    };
   }
 }

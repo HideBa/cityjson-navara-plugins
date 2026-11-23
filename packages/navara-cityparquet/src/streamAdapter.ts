@@ -25,12 +25,17 @@ import {
 } from "./streamReader";
 import {
   localMetricFrameFromDescriptor,
+  higherLod,
   mergeBBox,
+  withImplicitBounds,
   type BBox3,
   type CityModel,
   type CityObject,
+  type ImplicitTemplates,
   type LocalMetricFrame,
 } from "@cityjson/navara-core";
+import { decodeImplicitTemplates } from "./decodeTable";
+import { readImplicitGeometriesTable } from "./tableReader";
 import type {
   AdmissionError,
   OpenedSource,
@@ -87,6 +92,28 @@ async function buffersOf(source: StreamSource): Promise<RangeBuffer[]> {
     return out;
   }
   return source.blobs.map((blob) => asyncBufferFromBlob(blob));
+}
+
+/** The templates of an `implicit_geometries.parquet` sidecar, read whole. */
+async function readTemplates(
+  where: NonNullable<OpenRequest["implicitGeometries"]>,
+  signal: AbortSignal,
+): Promise<ImplicitTemplates> {
+  const bytes =
+    "blob" in where
+      ? await where.blob.arrayBuffer()
+      : await (async () => {
+          const response = await fetch(where.url, { signal });
+          if (!response.ok) {
+            throw new Error(
+              `The package's implicit_geometries.parquet could not be read (HTTP ${String(response.status)}).`,
+            );
+          }
+          return response.arrayBuffer();
+        })();
+  return decodeImplicitTemplates(
+    await readImplicitGeometriesTable(new Uint8Array(bytes)),
+  );
 }
 
 /** Why an open failure is a refusal of the source, or `null` to rethrow. */
@@ -151,15 +178,34 @@ function toBucketBBox(bbox: BBox3, frame: LocalMetricFrame): BBox3 {
  * can merge and fit them across cells). RINGS are deliberately left in
  * lon/lat/h: the worker converts a cell's rings into that CELL's own ENU frame,
  * and a vertex put through a dataset-wide frame first would be placed twice.
+ *
+ * `templates`, the package's implicit-geometry templates, ride on every model,
+ * and each object that names one has its LoD, and for a projected source its
+ * bbox, grown by the placed template (`withImplicitBounds`) before the family
+ * is placed. A geographic source's bbox stays the row's own: its template is
+ * metres about a lon/lat point, which a lon/lat box cannot add.
  */
 export function familyModels(
   batch: ReadBatch,
   bbox: Box2,
   referenceSystem?: string,
   frame?: LocalMetricFrame,
+  templates?: ImplicitTemplates,
 ): CityModel[] {
   const families = new Map<string, CityObject[]>();
-  for (const [id, object] of Object.entries(batch.objects)) {
+  const objectsOf = !templates
+    ? batch.objects
+    : frame
+      ? withTemplateLods(batch.objects, templates)
+      : withImplicitBounds({
+          sourceEncoding: "cityparquet",
+          metadata: {},
+          bbox: null,
+          objects: batch.objects,
+          vertexCount: 0,
+          implicitTemplates: templates,
+        }).objects;
+  for (const [id, object] of Object.entries(objectsOf)) {
     const root = batch.rows.get(id)?.featureId ?? id;
     let members = families.get(root);
     if (!members) {
@@ -185,7 +231,25 @@ export function familyModels(
       bbox: union,
       objects,
       vertexCount: countRingVertices(members),
+      ...(templates ? { implicitTemplates: templates } : {}),
     });
+  }
+  return out;
+}
+
+/** `objects` with each templated object's LoD raised to its template's. */
+function withTemplateLods(
+  objects: Readonly<Record<string, CityObject>>,
+  templates: ImplicitTemplates,
+): Record<string, CityObject> {
+  const out: Record<string, CityObject> = {};
+  for (const [id, object] of Object.entries(objects)) {
+    const template = object.implicitGeometry
+      ? templates.get(object.implicitGeometry.templateId)
+      : undefined;
+    out[id] = template
+      ? { ...object, lod: higherLod(object.lod, template.lod) }
+      : object;
   }
   return out;
 }
@@ -242,6 +306,8 @@ export function createCityParquetSourceAdapter(
   /** The opened stream's bucket frame, rebuilt once from its descriptor;
    *  `undefined` for a projected source, which indexes in its own CRS. */
   let bucketFrame: LocalMetricFrame | undefined;
+  /** The package's implicit-geometry templates, read once per open. */
+  let templates: ImplicitTemplates | undefined;
   /** Cancels the open in flight; `close` aborts it. */
   let openController: AbortController | undefined;
 
@@ -260,14 +326,19 @@ export function createCityParquetSourceAdapter(
       stream = undefined;
       buffers = [];
       bucketFrame = undefined;
+      templates = undefined;
       let opened: CityParquetStream;
       let opening: RangeBuffer[];
+      let reading: ImplicitTemplates | undefined;
       try {
         opening = await buffersOf(req.source);
         controller.signal.throwIfAborted();
         for (const buffer of opening) buffer.setSignal(controller.signal);
         // No `lngLatCentre`: the stream's metric CRS follows its own extent.
         opened = await openCityParquetStream(opening);
+        reading = req.implicitGeometries
+          ? await readTemplates(req.implicitGeometries, controller.signal)
+          : undefined;
       } catch (error) {
         const admission = admissionOf(error);
         if (!admission || controller.signal.aborted) throw error;
@@ -277,6 +348,7 @@ export function createCityParquetSourceAdapter(
       controller.signal.throwIfAborted();
       stream = opened;
       buffers = opening;
+      templates = reading;
       bucketFrame = opened.header.frame
         ? localMetricFrameFromDescriptor(opened.header.frame)
         : undefined;
@@ -318,7 +390,13 @@ export function createCityParquetSourceAdapter(
       }
       for (const buffer of buffers) buffer.setSignal(signal);
       for await (const batch of s.readRows(ranges, lod, signal)) {
-        yield* familyModels(batch, bbox, s.header.referenceSystem, bucketFrame);
+        yield* familyModels(
+          batch,
+          bbox,
+          s.header.referenceSystem,
+          bucketFrame,
+          templates,
+        );
       }
     },
 
@@ -336,6 +414,7 @@ export function createCityParquetSourceAdapter(
       stream = undefined;
       buffers = [];
       bucketFrame = undefined;
+      templates = undefined;
     },
   };
 }

@@ -164,6 +164,7 @@ export {
 export type { MeshCell, PartitionedArrays } from "./geometry/partitionCells";
 export { partitionCells } from "./geometry/partitionCells";
 export {
+  higherLod,
   objectSurfaceAt,
   objectSurfaceCount,
   objectSurfaces,

@@ -52,13 +52,14 @@ import {
   type CellKey,
   type Grid,
 } from "./tileGrid";
-import type {
-  CellEnuFrameDescriptor,
-  CellGeometry,
-  CellTexture,
-  StreamSource,
-  WorkerRequest,
-  WorkerResponse,
+import {
+  cellTransferList,
+  type CellEnuFrameDescriptor,
+  type CellGeometry,
+  type CellTexture,
+  type StreamSource,
+  type WorkerRequest,
+  type WorkerResponse,
 } from "./workerProtocol";
 
 /**
@@ -935,6 +936,7 @@ export function installStreamWorker(
               objectKeys: a.objectKeys,
               objectTypes: a.objectTypes,
               triangleCount: a.triangleCount,
+              instanced: a.instanced ?? null,
               uvs: a.uvs ?? null,
               textureGroups: a.textureGroups ?? null,
               textures: cellTextures(a.textureGroups, builtAppearance),
@@ -1004,18 +1006,7 @@ export function installStreamWorker(
                 // still consumes residency budget.
                 retainedBytes: retained,
               },
-              [
-                a.positions.buffer,
-                a.normals.buffer,
-                a.indices.buffer,
-                a.slots.buffer,
-                a.slotObjects.buffer,
-                a.slotSurfaces.buffer,
-                a.slotTextures.buffer,
-                a.slotColors.buffer,
-                ...(ruleColors ? [ruleColors.buffer] : []),
-                ...(a.uvs ? [a.uvs.buffer] : []),
-              ],
+              cellTransferList(geometry),
             );
           }
           post({ type: "done", id: msg.id });

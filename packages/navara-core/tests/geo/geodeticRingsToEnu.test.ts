@@ -559,4 +559,26 @@ describe("a multi-face planar bake's normals", () => {
     expect(bakeNormalZ(footprint(0.5), null).hi).toBeGreaterThan(0.99);
     expect(bakeNormalZ(footprint(0.02), null).hi).toBeLessThan(-0.99);
   });
+
+  it("places an implicit geometry's reference point in the frame, its template in metres", () => {
+    // A geographic source's template is metres east, north and up about its
+    // reference point; the point itself is lon/lat/h like any vertex.
+    const frame = makeEnuFrame(CELL_LNG, CELL_LAT, 40);
+    const at: Vec3 = [CELL_LNG + 0.001, CELL_LAT - 0.002, 5];
+    const tree = {
+      ...objectWith("T", [], null),
+      surfaces: [],
+      implicitGeometry: {
+        templateId: 0,
+        referencePoint: at,
+        transformationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      },
+    } as CityObject;
+    const objects: Record<string, CityObject> = { T: tree };
+    geodeticRingsToEnu(objects, frame, 40);
+    const want = ecefToEnu(frame, geodeticToEcef(at[0], at[1], at[2] + 40));
+    const got = objects.T!.implicitGeometry!.referencePoint;
+    for (let k = 0; k < 3; k++) expect(got[k]).toBeCloseTo(want[k]!, 6);
+    expect(objects.T!.implicitGeometry!.templateId).toBe(0);
+  });
 });

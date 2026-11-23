@@ -978,6 +978,32 @@ describe("StreamLayerRegistry.openStream", () => {
     }
   });
 
+  it("sends the implicit-geometry sidecar's location on every open", async () => {
+    const { client } = makeFakeClient({ trace: [] });
+    const r = makeRegistry({
+      createClient: (_format) => client,
+      getPickRays: () => null,
+      sampleGeoidHeight: async () => GEOID_M,
+    });
+    const implicitGeometries = {
+      url: "https://example/implicit_geometries.parquet",
+    };
+    await r.openStream({
+      id: "L3",
+      format: "cityparquet",
+      source: { url: "https://example/vegetation.parquet" },
+      implicitGeometries,
+    });
+    const send = client.send as unknown as ReturnType<typeof vi.fn>;
+    const opens = send.mock.calls
+      .map((c) => c[0] as Record<string, unknown>)
+      .filter((m) => m.type === "open");
+    expect(opens.length).toBeGreaterThan(0);
+    for (const open of opens) {
+      expect(open.implicitGeometries).toEqual(implicitGeometries);
+    }
+  });
+
   it("registers the layer under the settle loop, and a LoD change forces a commit", async () => {
     const trace: string[] = [];
     const view = new FakeView();

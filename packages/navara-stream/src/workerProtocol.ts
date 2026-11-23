@@ -2,6 +2,7 @@ import type {
   AppearanceTheme,
   BBox3,
   CityTexture,
+  InstancedTemplate,
   LocalMetricFrameDescriptor,
   RoofMetrics,
   Rule,
@@ -37,7 +38,13 @@ export interface CellGeometry {
   readonly objectKeys: string[];
   /** Per object, its first-level type: what the main thread hides by flag. */
   readonly objectTypes: string[];
+  /** Every triangle the cell draws: `indices`' own, plus each instanced
+   *  entry's `triangleCount` per instance. */
   readonly triangleCount: number;
+  /** The cell's implicit geometry drawn as instances (`buildCityMeshArrays`'s
+   *  `instanced`): their slots follow the ordinary ones in the slot tables.
+   *  Entries may share template arrays. `null`/absent when there is none. */
+  readonly instanced?: ReadonlyArray<InstancedTemplate> | null;
   /** Under a texture theme only: 2 per vertex, and one index range per
    *  image (`buildCityMeshArrays`); `null`/absent otherwise. */
   readonly uvs?: Float32Array | null;
@@ -133,6 +140,12 @@ interface OpenExtras {
    *  structured-clones it into a new object on every request. Without a key
    *  the worker compares the sources themselves. */
   readonly sourceKey?: string;
+  /** Where the source's implicit-geometry templates are, for a format that
+   *  keeps them beside its object tables (a CityParquet package's
+   *  `implicit_geometries.parquet`). Read once per open. */
+  readonly implicitGeometries?:
+    | { readonly url: string }
+    | { readonly blob: Blob };
 }
 
 export type WorkerRequest =
@@ -286,6 +299,7 @@ export function emptyCellGeometry(): CellGeometry {
     objectKeys: [],
     objectTypes: [],
     triangleCount: 0,
+    instanced: null,
     uvs: null,
     textureGroups: null,
     textures: [],
@@ -299,7 +313,15 @@ export function assertCellGeometry(g: CellGeometry): void {
       throw new Error(`cell geometry ${name}: expected ${want}, got ${len}`);
     }
   };
-  check("indices", g.indices.length, g.triangleCount * 3);
+  let instancedTriangles = 0;
+  for (const entry of g.instanced ?? []) {
+    instancedTriangles += entry.triangleCount * entry.count;
+  }
+  check(
+    "indices",
+    g.indices.length,
+    (g.triangleCount - instancedTriangles) * 3,
+  );
   if (g.positions.length % 3 !== 0) {
     throw new Error(
       `cell geometry positions: ${g.positions.length} floats is not whole vertices`,
@@ -330,6 +352,7 @@ export function assertCellGeometry(g: CellGeometry): void {
       );
     }
   }
+  for (const entry of g.instanced ?? []) assertInstanced(entry, slotCount);
   if (g.uvs) check("uvs", g.uvs.length, v * 2);
   if (g.textureGroups) {
     let covered = 0;
@@ -343,4 +366,71 @@ export function assertCellGeometry(g: CellGeometry): void {
     }
     check("textureGroups coverage", covered, g.indices.length);
   }
+}
+
+/** Throws if an instanced entry violates its length invariants, or names a
+ *  slot past the cell's `slotCount`. */
+function assertInstanced(e: InstancedTemplate, slotCount: number): void {
+  const fail = (what: string) => {
+    throw new Error(
+      `cell geometry instanced template ${e.templateId}: ${what}`,
+    );
+  };
+  const v = e.positions.length / 3;
+  if (e.positions.length % 3 !== 0) fail("positions are not whole vertices");
+  if (e.normals.length !== v * 3) fail("normals do not match the vertices");
+  if (e.vertexSurface.length !== v)
+    fail("vertexSurface does not match the vertices");
+  if (e.indices.length !== e.triangleCount * 3)
+    fail("indices do not match triangleCount");
+  for (let i = 0; i < e.indices.length; i++) {
+    if (e.indices[i]! >= v) fail(`index ${e.indices[i]} past the last vertex`);
+  }
+  if (e.matrices.length !== e.count * 16) fail("matrices do not match count");
+  if (e.slotBase.length !== e.count) fail("slotBase does not match count");
+  let surfaces = 0;
+  for (let i = 0; i < v; i++) {
+    surfaces = Math.max(surfaces, e.vertexSurface[i]! + 1);
+  }
+  for (let i = 0; i < e.count; i++) {
+    if (e.slotBase[i]! + surfaces > slotCount) {
+      fail(`instance ${i} names slots past the last of ${slotCount}`);
+    }
+  }
+}
+
+/**
+ * Every buffer a cell message carries, each ONCE, for `postMessage`'s
+ * transfer list: instanced entries share template arrays, and a buffer listed
+ * twice makes the transfer throw.
+ */
+export function cellTransferList(
+  g: CellGeometry,
+  extra: ReadonlyArray<ArrayBufferView | null | undefined> = [],
+): ArrayBuffer[] {
+  const out = new Set<ArrayBuffer>();
+  const add = (a: ArrayBufferView | null | undefined) => {
+    if (a) out.add(a.buffer as ArrayBuffer);
+  };
+  add(g.positions);
+  add(g.normals);
+  add(g.indices);
+  add(g.slots);
+  add(g.slotObjects);
+  add(g.slotSurfaces);
+  add(g.slotTextures);
+  add(g.baseColors);
+  add(g.ruleColors);
+  add(g.uvs);
+  for (const e of g.instanced ?? []) {
+    add(e.positions);
+    add(e.normals);
+    add(e.indices);
+    add(e.vertexSurface);
+    add(e.surfaceIndices);
+    add(e.matrices);
+    add(e.slotBase);
+  }
+  for (const a of extra) add(a);
+  return [...out];
 }

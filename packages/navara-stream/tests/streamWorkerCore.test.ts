@@ -15,6 +15,7 @@ import {
   type CityJSONObject,
   type CityModel,
   type CityObject,
+  type ImplicitTemplate,
   type Rule,
 } from "@cityjson/navara-core";
 import {
@@ -540,6 +541,66 @@ describe("streamWorkerCore", () => {
       0.0196, -0.7073, 0.7066, 0.0196, -0.7073, 0.7066, 0.0196, -0.7073, 0.7066,
       0.0196, -0.7073, 0.7066, 0.0196, -0.7073, 0.7066, 0.0196, -0.7073, 0.7066,
     ]);
+  });
+
+  it("carries a cell's implicit geometry as instances, each shared buffer transferred once", async () => {
+    // Two trees on one template in one cell: one entry, two instances, and the
+    // template arrays it shares appear once in the transfer list (a repeated
+    // buffer would make `structuredClone` throw).
+    const v = (x: number, y: number, z: number): [number, number, number] => [
+      x,
+      y,
+      z,
+    ];
+    const template: ImplicitTemplate = {
+      id: 0,
+      name: null,
+      lod: "2",
+      surfaces: [
+        {
+          type: "RoofSurface",
+          rings: [[v(-1, -1, 6), v(1, -1, 6), v(1, 1, 6), v(-1, 1, 6)]],
+          attributes: {},
+          lod: "2",
+        },
+      ],
+    };
+    const tree = (id: string, x: number): CityObject => ({
+      id,
+      objectType: "SolitaryVegetationObject",
+      attributes: {},
+      surfaces: [],
+      bbox: [x - 1, 99, 0, x + 1, 101, 6],
+      children: [],
+      parents: [],
+      lod: "2",
+      implicitGeometry: {
+        templateId: 0,
+        referencePoint: v(x, 100, 0),
+        transformationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      },
+    });
+    const model: CityModel = {
+      sourceEncoding: "flatcitybuf",
+      metadata: {},
+      bbox: [99, 99, 0, 121, 101, 6],
+      objects: { t1: tree("t1", 100), t2: tree("t2", 120) },
+      vertexCount: 0,
+      implicitTemplates: new Map([[0, template]]),
+    };
+    const { posted, send } = harness(fakeAdapter([model]));
+    await send({ type: "open", id: 0, source: { url: "fake://x" } });
+    await send(fetchMsg(1, ["2/0/0"]));
+    expect(posted.find(errorOf(1))).toBeUndefined();
+    const cell = posted.filter(ofType("cell"))[0]!;
+    assertCellGeometry(cell.geometry);
+    const instanced = cell.geometry.instanced!;
+    expect(instanced).toHaveLength(1);
+    expect(instanced[0]!.count).toBe(2);
+    expect(instanced[0]!.matrices).toHaveLength(32);
+    expect(cell.geometry.triangleCount).toBe(4);
+    expect(cell.geometry.indices).toHaveLength(0);
+    expect(cell.objects.map((o) => o.id).sort()).toEqual(["t1", "t2"]);
   });
 
   it("close closes the adapter and clears the cache", async () => {

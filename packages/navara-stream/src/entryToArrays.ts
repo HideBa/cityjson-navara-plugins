@@ -23,6 +23,7 @@ export function entryToArrays(entry: CellEntry): CityMeshArrays {
     objectKeys: g.objectKeys,
     objectTypes: g.objectTypes,
     triangleCount: g.triangleCount,
+    instanced: g.instanced ?? null,
     // Texture theme only.
     uvs: g.uvs,
     textureGroups: g.textureGroups,
