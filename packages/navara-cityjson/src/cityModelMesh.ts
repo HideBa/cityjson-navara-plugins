@@ -37,6 +37,7 @@ import {
   type CityModel,
   type MeshCell,
   type SurfaceStyleEvaluator,
+  type TemplateStyle,
   type ProjectedVertices,
   type Vec3,
   type VertexPlacer,
@@ -103,6 +104,9 @@ export interface CityModelMeshOptions {
   readonly pickStrategy?: PickStrategy;
   /** Appearance theme to draw (see `AddCityModelOptions.appearance`). */
   readonly appearance?: AppearanceTheme | null;
+  /** How instanced templates are styled (`TemplateStyle`); per surface when
+   *  omitted. */
+  readonly templateStyle?: TemplateStyle;
   /** Dataset URL for relative texture paths; `null` = local file. */
   readonly textureBaseUrl?: string | null;
   /** Image-loading seam (tests inject a fake; the default needs a DOM). */
@@ -207,6 +211,7 @@ export class CityModelMesh {
   private hovered: Selection | null = null;
   private readonly theme: ThemeStyleController;
   private appearance: AppearanceTheme | null;
+  private templateStyle: TemplateStyle;
   private readonly textureBaseUrl: string | null;
   private readonly textureSource: TextureSource;
   /** Images for the active texture theme; null under any other theme. */
@@ -246,6 +251,7 @@ export class CityModelMesh {
     this.makePlacementMatrix = options.makePlacementMatrix;
     this.placement = this.computePlacement(options.heightOffset ?? 0);
     this.appearance = options.appearance ?? null;
+    this.templateStyle = options.templateStyle ?? "surface";
     this.textureBaseUrl = options.textureBaseUrl ?? null;
     this.textureSource = options.textureSource ?? defaultTextureSource();
     this.shadowMaterials = options.shadowMaterials ?? NO_SHADOW_MATERIALS;
@@ -328,6 +334,7 @@ export class CityModelMesh {
       this.colors.surfaceColorsLinear,
       null,
       this.placer,
+      this.templateStyle,
     );
     // Reordered so each cell is one range of the buffers; nothing else
     // changes, so slots, picking and hiding read the result as before.
@@ -564,6 +571,7 @@ export class CityModelMesh {
           (objectId) => this.model.objects[objectId],
           this.arrays.slotColors,
           this.model.implicitTemplates,
+          this.arrays.instanced,
         )
       : null;
     this.style.setColors(this.styleColors ?? this.arrays.slotColors);
@@ -787,6 +795,25 @@ export class CityModelMesh {
   }
 
   /**
+   * Style instanced templates per surface or per instance. A rebuild on the
+   * `setLod` seam: the slot layout is the build's.
+   */
+  setTemplateStyle(style: TemplateStyle): void {
+    if (style === this.templateStyle) return;
+    this.templateStyle = style;
+    this.rebuildGeometry();
+  }
+
+  getTemplateStyle(): TemplateStyle {
+    return this.templateStyle;
+  }
+
+  /** The style texture's slots: what a build costs per drawn surface. */
+  slotCount(): number {
+    return this.arrays.slotObjects.length;
+  }
+
+  /**
    * Highlight this layer's selections.
    *
    * Slots carry no layer id, so `paintSlotFlags` cannot tell one layer's
@@ -855,10 +882,15 @@ export class CityModelMesh {
     ];
     for (const hit of raycaster.intersectObjects(meshes, false)) {
       if (!hit.face) continue;
-      const slot =
-        this.instances.slotOfHit(hit) ?? this.arrays.slots[hit.face.a]!;
+      const instance = this.instances.hitOf(hit, this.arrays);
+      const slot = instance?.slot ?? this.arrays.slots[hit.face.a]!;
       if (this.style.isHidden(slot)) continue;
-      return { ...this.surfaceOfSlot(slot), distance: hit.distance };
+      const ref = instance ?? this.surfaceOfSlot(slot);
+      return {
+        objectIndex: ref.objectIndex,
+        surfaceIndex: ref.surfaceIndex,
+        distance: hit.distance,
+      };
     }
     return null;
   }
@@ -906,6 +938,21 @@ export class CityModelMesh {
    *  (`SlotStyle.drawnColor`). A test and readback seam. */
   drawnColorAt(vertexIndex: number): [number, number, number] {
     return this.style.drawnColor(this.arrays.slots[vertexIndex]!);
+  }
+
+  /** The colour instance `instance` of instanced child `child` draws its
+   *  template vertex `vertex` in, linear rgb. A test and readback seam. */
+  drawnInstanceColorAt(
+    child: number,
+    instance: number,
+    vertex: number,
+  ): [number, number, number] {
+    const { slot, templateSlot } = this.instances.slotsOfVertex(
+      child,
+      instance,
+      vertex,
+    );
+    return this.style.drawnColor(slot, templateSlot);
   }
 
   getBoundsGeodetic(): GeodeticBounds {

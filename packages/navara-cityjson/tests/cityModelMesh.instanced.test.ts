@@ -12,8 +12,12 @@ import type {
   Surface,
   Vec3,
 } from "@cityjson/navara-core";
-import { raisePositionsInEnu } from "@cityjson/navara-core";
+import {
+  raisePositionsInEnu,
+  type SurfaceStyleEvaluator,
+} from "@cityjson/navara-core";
 import { CityModelMesh } from "../src/cityModelMesh";
+import { DEFAULT_HIGHLIGHT_RGB } from "../src/surfaceColorLayers";
 
 const p = (x: number, y: number, z: number): Vec3 => [x, y, z];
 const face = (type: Surface["type"], ring: Vec3[]): Surface => ({
@@ -185,6 +189,85 @@ describe("CityModelMesh instanced templates", () => {
     m.setHeightOffset(43);
     expect([...t.subarray(12, 15)]).toEqual([...expected]);
     expect(child.instanceMatrix.version).toBeGreaterThan(0);
+    m.dispose();
+  });
+});
+
+describe("CityModelMesh instanced templates styled per instance", () => {
+  const roofs = (): SurfaceStyleEvaluator => (surface, object) =>
+    surface.surface.type === "RoofSurface" && object.objectId === "T"
+      ? [0, 0, 1]
+      : null;
+
+  /** What instance `i` of child `c` draws at template vertex `v`. */
+  const drawnAt = (m: CityModelMesh, c: number, v: number) =>
+    m.drawnInstanceColorAt(c, 0, v);
+  /** A template vertex of each surface, by its ordinal. */
+  const vertexOf = (m: CityModelMesh, ordinal: number): number => {
+    const surfaces = instancedChildren(m)[0]!.geometry.getAttribute("citySlot")
+      .array as Uint32Array;
+    return surfaces.indexOf(ordinal);
+  };
+
+  it("styles per surface by default, and per instance when asked", () => {
+    const surface = new CityModelMesh(opts);
+    expect(surface.getTemplateStyle()).toBe("surface");
+    const instance = new CityModelMesh({ ...opts, templateStyle: "instance" });
+    expect(instance.getTemplateStyle()).toBe("instance");
+    // Per instance: the box's six surfaces once, and one slot per tree.
+    expect(instance.slotCount()).toBe(6 + 2);
+    expect(surface.slotCount()).toBe(12);
+    expect(instance.triangleCount()).toBe(surface.triangleCount());
+    surface.dispose();
+    instance.dispose();
+  });
+
+  it("colours the whole instance with its first coloured type", () => {
+    const m = new CityModelMesh({ ...opts, templateStyle: "instance" });
+    m.setStyle(roofs());
+    const children = instancedChildren(m);
+    const tree = children.findIndex(
+      (c) => m.resolveRaycastSelection(downOnto(c))?.objectId === "T",
+    );
+    const wall = vertexOf(m, 1);
+    expect(drawnAt(m, tree, wall)).toEqual([0, 0, 1]);
+    expect(drawnAt(m, tree, vertexOf(m, 5))).toEqual([0, 0, 1]);
+    // The bridge has no roof rule: it shows the template's own colours.
+    const other = drawnAt(m, 1 - tree, wall);
+    expect(other).not.toEqual([0, 0, 1]);
+    m.setStyle(null);
+    expect(drawnAt(m, tree, wall)).toEqual(other);
+    m.dispose();
+  });
+
+  it("picks the exact surface and highlights the whole instance", () => {
+    const m = new CityModelMesh({ ...opts, templateStyle: "instance" });
+    const children = instancedChildren(m);
+    const hit = m.resolveRaycastSelection(downOnto(children[0]!))!;
+    expect(hit.surfaceIndex).toBe(5);
+    m.setHighlight([hit]);
+    const highlight = DEFAULT_HIGHLIGHT_RGB.highlight;
+    expect(drawnAt(m, 0, vertexOf(m, 1))[0]).toBeCloseTo(highlight[0], 6);
+    expect(drawnAt(m, 1, vertexOf(m, 1))[0]).not.toBeCloseTo(highlight[0], 6);
+    m.setHiddenTypes(["Bridge"]);
+    expect(m.triangleCount()).toBe(12);
+    m.dispose();
+  });
+
+  it("rebuilds when the setting changes, keeping its style", () => {
+    const m = new CityModelMesh(opts);
+    m.setStyle(roofs());
+    m.setTemplateStyle("instance");
+    expect(m.slotCount()).toBe(8);
+    const tree = instancedChildren(m).findIndex(
+      (c) => m.resolveRaycastSelection(downOnto(c))?.objectId === "T",
+    );
+    expect(drawnAt(m, tree, vertexOf(m, 1))).toEqual([0, 0, 1]);
+    m.setTemplateStyle("surface");
+    expect(m.slotCount()).toBe(12);
+    // Per surface, the rule colours the roof only.
+    expect(drawnAt(m, tree, vertexOf(m, 1))).not.toEqual([0, 0, 1]);
+    expect(drawnAt(m, tree, vertexOf(m, 5))).toEqual([0, 0, 1]);
     m.dispose();
   });
 });

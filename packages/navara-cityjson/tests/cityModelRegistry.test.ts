@@ -17,7 +17,7 @@ import {
 } from "vitest";
 import proj4 from "proj4";
 import { Matrix4, Vector3 } from "three";
-import type { CityModel } from "@cityjson/navara-core";
+import type { CityModel, TemplateStyle } from "@cityjson/navara-core";
 import { CityModelMesh } from "../src/cityModelMesh";
 import {
   CITY_MESH_ARRAYS_KEY,
@@ -101,6 +101,7 @@ type CityModelConfig = {
   hiddenTypes?: ReadonlyArray<string>;
   heightOffset?: number;
   pickStrategy?: PickStrategy;
+  templateStyle?: TemplateStyle;
 };
 
 /**
@@ -306,6 +307,23 @@ describe("CityModelRegistry", () => {
     const setHiddenTypes = vi.spyOn(meshOf(view), "setHiddenTypes");
     handle.setHiddenTypes(["Building"]);
     expect(setHiddenTypes).toHaveBeenCalledWith(["Building"]);
+  });
+
+  it("forwards templateStyle to the descriptor and through the handle to the mesh", async () => {
+    const view = new FakeThreeView();
+    withFakeDescriptor(view);
+    const registry = makeRegistry(view);
+    await view.init();
+
+    const handle = registry.addCityModel(model, {
+      id: "L1",
+      templateStyle: "instance",
+    });
+    const config = view.addedConfigs[0] as Record<string, CityModelConfig>;
+    expect(config[CITY_MODEL_MESH_KEY]!.templateStyle).toBe("instance");
+    expect(meshOf(view).getTemplateStyle()).toBe("instance");
+    handle.setTemplateStyle("surface");
+    expect(meshOf(view).getTemplateStyle()).toBe("surface");
   });
 
   // A theme is pushed AFTER the layer is added (it is deliberately not an

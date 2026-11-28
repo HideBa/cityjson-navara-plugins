@@ -2,9 +2,13 @@
  * The style lookup texture and the city material that reads it.
  *
  * Every drawn surface is a SLOT: a vertex attribute (`citySlot`) names it, and
- * one RGBA8 texel per slot says how it looks. An instanced template's slot is
- * `citySlot + cityInstanceSlot`, its surface's ordinal plus an instanced
- * attribute naming the instance's first slot. RGB is its colour, stored sRGB
+ * one RGBA8 texel per slot says how it looks. An instanced template styled
+ * per surface reads slot `citySlot + cityInstanceSlot`, its surface's ordinal
+ * plus an instanced attribute naming the instance's first slot. Styled per
+ * instance, `cityInstanceSlot` is the instance's one slot, which gives the
+ * flags (and, under `SLOT_OVERRIDE`, the colour), and the colour is
+ * otherwise the template surface's, slot `cityTemplateSlot + citySlot`.
+ * RGB is its colour, stored sRGB
  * (the texture is `SRGBColorSpace`, so the GPU decodes it to linear on fetch);
  * A is a bit set of flags, read linear. Restyling a layer writes texels,
  * highlighting writes flags, and neither touches a vertex buffer: on Delft a
@@ -39,9 +43,11 @@ import {
 
 import type { HighlightRGB } from "./cityColors";
 import type { Selection } from "./selection";
+import { NO_OBJECT, WHOLE_OBJECT } from "@cityjson/navara-core";
 import {
   SLOT_HIDDEN,
   SLOT_HOVERED,
+  SLOT_OVERRIDE,
   SLOT_SELECTED,
   SLOT_TEXTURED,
 } from "./slotFlags";
@@ -58,7 +64,7 @@ export const STYLE_TEXTURE_WIDTH = 1024;
 const RANGED_MIN_TEXELS = 16_384;
 
 /** Bumped whenever the shader patch changes, so no cached program is reused. */
-const PATCH_VERSION = "city-style-6";
+const PATCH_VERSION = "city-style-7";
 
 function linearToSrgbByte(c: number): number {
   const v = c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
@@ -292,10 +298,28 @@ export class SlotStyle {
     old.dispose();
   }
 
-  /** Every slot's colour, linear rgb, 3 per slot. */
+  /** Every slot's colour, linear rgb, 3 per slot. An instance's slot
+   *  ({@link WHOLE_OBJECT}) with a colour gets `SLOT_OVERRIDE`; with NaN (no
+   *  colour of its own) it shows its template's. */
   setColors(linear: ArrayLike<number>): void {
-    this.texture.setColors(linear);
-    this.texture.commit();
+    const texture = this.texture;
+    const surfaces = this.tables.slotSurfaces;
+    for (let s = 0; s < texture.slotCount; s++) {
+      const r = linear[s * 3]!;
+      if (surfaces[s] !== WHOLE_OBJECT) {
+        texture.setColor(s, r, linear[s * 3 + 1]!, linear[s * 3 + 2]!);
+        continue;
+      }
+      const flags = texture.flags(s) & ~SLOT_OVERRIDE;
+      if (Number.isNaN(r)) {
+        texture.setColor(s, 0, 0, 0);
+        texture.setFlags(s, flags);
+      } else {
+        texture.setColor(s, r, linear[s * 3 + 1]!, linear[s * 3 + 2]!);
+        texture.setFlags(s, flags | SLOT_OVERRIDE);
+      }
+    }
+    texture.commit();
   }
 
   /** Selection and hover, already narrowed to this mesh's layer. */
@@ -316,14 +340,18 @@ export class SlotStyle {
   }
 
   /** Hide every slot of the objects `objectHidden` marks (one byte per
-   *  object index, 1 = hidden), and show every other slot. */
+   *  object index, 1 = hidden), and show every other slot. A template's slot
+   *  ({@link NO_OBJECT}) is never hidden: its instances hide by their own. */
   setHidden(objectHidden: Uint8Array): void {
     const objects = this.tables.slotObjects;
     for (let slot = 0; slot < objects.length; slot++) {
       const flags = this.texture.flags(slot) & ~SLOT_HIDDEN;
+      const object = objects[slot]!;
       this.texture.setFlags(
         slot,
-        objectHidden[objects[slot]!] === 1 ? flags | SLOT_HIDDEN : flags,
+        object !== NO_OBJECT && objectHidden[object] === 1
+          ? flags | SLOT_HIDDEN
+          : flags,
       );
     }
     this.texture.commit();
@@ -351,9 +379,17 @@ export class SlotStyle {
    * The colour the shader draws `slot` in, linear rgb — the CPU twin of
    * `VERTEX_COLOR`, for tests and readbacks. The texel's sRGB bytes are
    * decoded as the GPU decodes them, so it carries the same 8-bit rounding.
+   * For an instance styled per instance, `slot` is the instance's and
+   * `templateSlot` the template surface's, whose colour shows unless the
+   * instance's overrides it.
    */
-  drawnColor(slot: number): [number, number, number] {
-    const [r, g, b, flags] = this.texture.texel(slot);
+  drawnColor(slot: number, templateSlot?: number): [number, number, number] {
+    const own = this.texture.texel(slot);
+    const flags = own[3];
+    const [r, g, b] =
+      templateSlot === undefined || (flags & SLOT_OVERRIDE) !== 0
+        ? own
+        : this.texture.texel(templateSlot);
     const pick = (c: { value: Color }): [number, number, number] => [
       c.value.r,
       c.value.g,
@@ -377,27 +413,41 @@ function srgbByteToLinear(byte: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
 }
 
+/** `cityTemplateSlot` of an instanced template styled per surface. */
+export const PER_SURFACE = 0xffffffff;
+
 /** After `#include <common>`: the slot, its texture and how to read a texel.
  *  Shared by the lit and the depth material. */
 const VERTEX_SLOT_PARS = /* glsl */ `
 // An integer input: three binds a Uint32Array with vertexAttribIPointer.
 attribute uint citySlot;
 // An instanced template: citySlot is the surface's ordinal within the
-// template and this the slot of the instance's first surface.
+// template. Per surface, cityInstanceSlot is the slot of the instance's first
+// surface and cityTemplateSlot is ${PER_SURFACE}u; per instance, they are
+// the instance's one slot and the slot of the template's first surface.
 #ifdef USE_INSTANCING
 attribute uint cityInstanceSlot;
+attribute uint cityTemplateSlot;
 #endif
 uniform highp sampler2D cityStyleTex;
-vec4 cityStyleTexel() {
-  int i = int(citySlot);
-#ifdef USE_INSTANCING
-  i += int(cityInstanceSlot);
-#endif
+vec4 cityTexelAt(int i) {
   int w = textureSize(cityStyleTex, 0).x;
   return texelFetch(cityStyleTex, ivec2(i % w, i / w), 0);
 }
 int cityStyleFlags(vec4 texel) {
   return int(texel.a * 255.0 + 0.5);
+}
+vec4 cityStyleTexel() {
+#ifdef USE_INSTANCING
+  if (cityTemplateSlot != ${PER_SURFACE}u) {
+    vec4 own = cityTexelAt(int(cityInstanceSlot));
+    if ((cityStyleFlags(own) & ${SLOT_OVERRIDE}) != 0) return own;
+    return vec4(cityTexelAt(int(cityTemplateSlot + citySlot)).rgb, own.a);
+  }
+  return cityTexelAt(int(citySlot + cityInstanceSlot));
+#else
+  return cityTexelAt(int(citySlot));
+#endif
 }
 `;
 

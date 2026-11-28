@@ -6,6 +6,8 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   DoubleSide,
+  InstancedBufferAttribute,
+  InstancedMesh,
   LineBasicMaterial,
   LineSegments,
   Matrix4,
@@ -14,7 +16,12 @@ import {
   type BufferGeometry,
   type MeshBasicMaterial,
 } from "three";
-import { makeEnuFrame, type CityMeshArrays } from "@cityjson/navara-core";
+import {
+  makeEnuFrame,
+  NO_OBJECT,
+  WHOLE_OBJECT,
+  type CityMeshArrays,
+} from "@cityjson/navara-core";
 import {
   addCityMeshArrays,
   CityMeshArraysMesh,
@@ -23,7 +30,12 @@ import {
 import { DEFAULT_THEME_STYLE } from "../src/themeStyle";
 import { CITY_MESH_ARRAYS_KEY } from "../src/cityModelRegistry";
 import { FakeThreeView } from "./fakeView";
-import { SLOT_HIDDEN, SLOT_HOVERED, SLOT_SELECTED } from "../src/slotFlags";
+import {
+  SLOT_HIDDEN,
+  SLOT_HOVERED,
+  SLOT_OVERRIDE,
+  SLOT_SELECTED,
+} from "../src/slotFlags";
 import {
   CityStyleDepthMaterial,
   type CityStyleMaterial,
@@ -465,5 +477,67 @@ describe("CityMeshArraysMesh instanced templates", () => {
     ).toBe(true);
     mesh.dispose();
     expect(mesh.object3d.children).toHaveLength(0);
+  });
+
+  /** The same cell styled per instance: the template's one surface is slot
+   *  1, the two instances slots 2 and 3. */
+  function perInstance(): CityMeshArrays {
+    const base = withInstances();
+    const entry = base.instanced![0]!;
+    return {
+      ...base,
+      slotObjects: Uint32Array.from([0, NO_OBJECT, 1, 2]),
+      slotSurfaces: Uint32Array.from([2, 0, WHOLE_OBJECT, WHOLE_OBJECT]),
+      slotTextures: Int32Array.from([-1, -1, -1, -1]),
+      slotColors: Float32Array.from([
+        0.25,
+        0.25,
+        0.25,
+        0.5,
+        0.5,
+        0.5,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+        NaN,
+      ]),
+      templateStyle: "instance",
+      instanced: [
+        {
+          ...entry,
+          slotBase: Uint32Array.from([2, 3]),
+          templateSlotBase: 1,
+          surfaceOffset: Uint32Array.from([1, 1]),
+        },
+      ],
+    };
+  }
+
+  it("styled per instance, picks the exact surface and hides by the instance", () => {
+    const mesh = new CityMeshArraysMesh(opts({ arrays: perInstance() }));
+    expect(mesh.resolveRaycast(rayOnto(50))).toMatchObject({
+      objectIndex: 1,
+      surfaceIndex: 1,
+    });
+    mesh.setHiddenTypes(["Bridge"]);
+    expect(mesh.resolveRaycast(rayOnto(80))).toBeNull();
+    expect(mesh.triangleCount()).toBe(3);
+    expect(mesh.styleTexel(3)[3] & SLOT_HIDDEN).toBe(SLOT_HIDDEN);
+    expect(mesh.styleTexel(1)[3] & SLOT_HIDDEN).toBe(0);
+    const child = mesh.object3d.children.find(
+      (c): c is InstancedMesh => c instanceof InstancedMesh,
+    )!;
+    const templateSlot = child.geometry.getAttribute(
+      "cityTemplateSlot",
+    ) as InstancedBufferAttribute;
+    expect([...(templateSlot.array as Uint32Array)]).toEqual([1]);
+    expect(templateSlot.meshPerAttribute).toBe(2);
+    // A worker colour for one instance overrides its template's.
+    mesh.setColors([0.25, 0.25, 0.25, 0.5, 0.5, 0.5, 1, 0, 0, NaN, NaN, NaN]);
+    expect(mesh.styleTexel(2)[3] & SLOT_OVERRIDE).toBe(SLOT_OVERRIDE);
+    expect(mesh.styleTexel(3)[3] & SLOT_OVERRIDE).toBe(0);
+    mesh.dispose();
   });
 });

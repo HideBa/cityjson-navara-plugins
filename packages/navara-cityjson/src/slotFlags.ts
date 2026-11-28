@@ -8,3 +8,6 @@ export const SLOT_SELECTED = 2;
 export const SLOT_HOVERED = 4;
 /** The slot's image is on screen: draw white, so the map is unmodulated. */
 export const SLOT_TEXTURED = 8;
+/** An instance styled per instance has a colour of its own: draw its
+ *  texel's colour over its template's. */
+export const SLOT_OVERRIDE = 16;

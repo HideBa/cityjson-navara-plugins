@@ -23,7 +23,11 @@ import {
 // `ThreeView` is @navaramap/three's DEFAULT export, not a named one.
 import type ThreeView from "@navaramap/three";
 import type { Mesh } from "three";
-import type { AppearanceTheme, CityModel } from "@cityjson/navara-core";
+import type {
+  AppearanceTheme,
+  CityModel,
+  TemplateStyle,
+} from "@cityjson/navara-core";
 import { CityModelMesh } from "./cityModelMesh";
 import type { ResolvedCityColors } from "./cityColors";
 import type { PickStrategy } from "./pickStrategy";
@@ -46,6 +50,8 @@ export interface CityModelDescOptions {
   /** See `AddCityModelOptions` for all three. */
   readonly appearance?: AppearanceTheme | null;
   readonly textureBaseUrl?: string | null;
+  /** See `AddCityModelOptions.templateStyle`. */
+  readonly templateStyle?: TemplateStyle;
   readonly textureSource?: TextureSource;
   /** Already resolved by the registry (plugin default + layer override). */
   readonly colors?: ResolvedCityColors;
@@ -96,6 +102,7 @@ export class CityModelMeshDesc extends MeshDescWithSelectiveEffect<CityModelDesc
       heightOffset: options.heightOffset,
       pickStrategy: options.pickStrategy,
       appearance: options.appearance,
+      templateStyle: options.templateStyle,
       textureBaseUrl: options.textureBaseUrl,
       textureSource: options.textureSource,
       colors: options.colors,

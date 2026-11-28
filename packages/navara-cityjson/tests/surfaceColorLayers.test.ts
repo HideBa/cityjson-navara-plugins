@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { CityObject } from "@cityjson/navara-core";
+import {
+  NO_OBJECT,
+  WHOLE_OBJECT,
+  type CityObject,
+  type ImplicitTemplate,
+} from "@cityjson/navara-core";
 import {
   computeStyleColors,
   paintSlotFlags,
@@ -217,5 +222,107 @@ describe("paintSlotFlags", () => {
       surfaceIndex: 1,
     });
     expect(t.all).toEqual([0, SLOT_HOVERED]);
+  });
+});
+
+describe("styled per instance", () => {
+  // Slot 0: object 0's own surface 0. Slots 1-3: the template's surfaces
+  // (ground, wall, roof). Slots 4-5: the instances of objects 0 and 1.
+  const slotObjects = Uint32Array.from([
+    0,
+    NO_OBJECT,
+    NO_OBJECT,
+    NO_OBJECT,
+    0,
+    1,
+  ]);
+  const slotSurfaces = Uint32Array.from([
+    0,
+    0,
+    1,
+    2,
+    WHOLE_OBJECT,
+    WHOLE_OBJECT,
+  ]);
+  const keys = ["T0", "T1"];
+  const template: ImplicitTemplate = {
+    id: 0,
+    name: null,
+    lod: "2",
+    surfaces: (["GroundSurface", "WallSurface", "RoofSurface"] as const).map(
+      (type) => ({ type, rings: [], attributes: {}, lod: "2" }),
+    ),
+  };
+  const objects: Record<string, CityObject> = Object.fromEntries(
+    keys.map((id, i) => [
+      id,
+      {
+        id,
+        objectType: "SolitaryVegetationObject",
+        attributes: {},
+        surfaces:
+          i === 0
+            ? [{ type: "WallSurface", rings: [], attributes: {}, lod: "2" }]
+            : [],
+        bbox: null,
+        children: [],
+        parents: [],
+        lod: "2",
+        implicitGeometry: {
+          templateId: 0,
+          referencePoint: [0, 0, 0],
+          transformationMatrix: [
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+          ],
+        },
+      },
+    ]),
+  );
+  const entry = {
+    count: 2,
+    slotBase: Uint32Array.from([4, 5]),
+    surfaceIndices: Uint32Array.from([0, 1, 2]),
+    templateSlotBase: 1,
+  };
+
+  it("colours each instance once, from its first coloured type", () => {
+    const calls: string[] = [];
+    const colors = computeStyleColors(
+      (surface, object) => {
+        calls.push(`${object.objectId} ${surface.surfaceIndex}`);
+        return surface.surface.type === "RoofSurface" ? [0.5, 0.5, 0.5] : null;
+      },
+      slotObjects,
+      slotSurfaces,
+      keys,
+      (id) => objects[id],
+      new Float32Array(18).fill(0.25).fill(NaN, 12),
+      new Map([[0, template]]),
+      [entry],
+    )!;
+    expect(calls).toEqual([
+      "T0 0",
+      "T0 1",
+      "T0 2",
+      "T0 3",
+      "T1 0",
+      "T1 1",
+      "T1 2",
+    ]);
+    expect([...colors.subarray(12)]).toEqual([0.5, 0.5, 0.5, 0.5, 0.5, 0.5]);
+    expect([...colors.subarray(3, 12)]).toEqual(Array(9).fill(0.25));
+  });
+
+  it("highlights a whole instance for its object or any surface of it", () => {
+    const t = flags(6);
+    paintSlotFlags(
+      t,
+      slotObjects,
+      slotSurfaces,
+      keys,
+      [{ kind: "surface", layerId: "L", objectId: "T1", surfaceIndex: 2 }],
+      { kind: "surface", layerId: "L", objectId: "T0", surfaceIndex: 0 },
+    );
+    expect(t.all).toEqual([SLOT_HOVERED, 0, 0, 0, SLOT_HOVERED, SLOT_SELECTED]);
   });
 });

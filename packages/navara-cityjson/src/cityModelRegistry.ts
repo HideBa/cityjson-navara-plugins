@@ -16,6 +16,7 @@ import type { Matrix4 } from "three";
 import {
   geoidHeightAt,
   type AppearanceTheme,
+  type TemplateStyle,
   type CityModel,
   type SurfaceStyleEvaluator,
 } from "@cityjson/navara-core";
@@ -144,6 +145,7 @@ export class CityModelRegistry {
         heightOffset: opts.heightOffset,
         pickStrategy: this.pickStrategy,
         appearance: opts.appearance ?? null,
+        templateStyle: opts.templateStyle ?? "surface",
         textureBaseUrl: opts.textureBaseUrl ?? null,
         textureSource: opts.textureSource,
         // Resolved HERE, once per layer: the descriptor and the mesh only ever
@@ -174,6 +176,7 @@ export class CityModelRegistry {
       setThemeStyle: (style: ThemeStyle) => mesh.setThemeStyle(style),
       setAppearance: (theme: AppearanceTheme | null) =>
         mesh.setAppearance(theme),
+      setTemplateStyle: (style: TemplateStyle) => mesh.setTemplateStyle(style),
       setHighlight: (sel: readonly Selection[], hovered?: Selection) =>
         mesh.setHighlight(sel, hovered ?? null),
       resolvePick: (pick: PickedFeatureLike | ScreenPoint) => {

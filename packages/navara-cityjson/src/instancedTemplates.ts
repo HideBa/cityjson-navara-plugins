@@ -6,10 +6,14 @@
  * Each child draws with the root's city material and depth material, casts
  * and receives shadows, and carries the root's world matrix outright (Navara
  * never composes a child's matrix). Its vertices carry `citySlot` = the
- * surface's ordinal within the template, and an instanced `cityInstanceSlot`
- * the slot of the instance's first surface; the style patch adds the two
- * under `USE_INSTANCING` (`cityStyle.ts`), so colour, highlight and hiding
- * read the same slot tables as every other surface. Entries that share
+ * surface's ordinal within the template, and two instanced attributes:
+ * `cityInstanceSlot`, the entry's `slotBase` (styled per surface, the slot of
+ * the instance's first surface; per instance, its one slot), and
+ * `cityTemplateSlot`, the entry's `templateSlotBase` or `PER_SURFACE`. The
+ * style patch reads them under `USE_INSTANCING` (`cityStyle.ts`), so colour,
+ * highlight and hiding read the same slot tables as every other surface.
+ * `cityTemplateSlot` is one value per entry, bound with a divisor of the
+ * instance count, so it costs one element per entry. Entries that share
  * template arrays share their `BufferAttribute`s, so a template uploads once.
  *
  * Engine-free: `three` only.
@@ -27,6 +31,14 @@ import {
 } from "three";
 import type { InstancedTemplate } from "@cityjson/navara-core";
 import type { InstancedEdgeSource } from "./themeStyle";
+import { PER_SURFACE } from "./cityStyle";
+import type { SurfaceRef } from "./pickTypes";
+
+/** What a hit on an instance resolves to: the slot whose flags it draws
+ *  with, and the object and its whole-list surface index. */
+export interface InstanceHit extends SurfaceRef {
+  readonly slot: number;
+}
 
 interface SharedTemplate {
   readonly position: BufferAttribute;
@@ -94,6 +106,17 @@ export class InstancedTemplateChildren {
         "cityInstanceSlot",
         new InstancedBufferAttribute(entry.slotBase, 1),
       );
+      // One value for every instance of the entry: its divisor is the
+      // instance count, so instance `i` reads element `floor(i / count)`.
+      geometry.setAttribute(
+        "cityTemplateSlot",
+        new InstancedBufferAttribute(
+          Uint32Array.of(entry.templateSlotBase ?? PER_SURFACE),
+          1,
+          false,
+          Math.max(1, entry.count),
+        ),
+      );
       geometry.boundingSphere = template.sphere.clone();
       const mesh = new InstancedMesh(geometry, material, entry.count);
       // The build's own matrices, aliased: a re-placement moves them in
@@ -141,13 +164,56 @@ export class InstancedTemplateChildren {
     }
   }
 
-  /** The slot a hit on one of the children names, or `null` for a hit on
-   *  anything else. */
-  slotOfHit(hit: Intersection<Object3D>): number | null {
-    const i = this.meshes.indexOf(hit.object as InstancedMesh);
-    if (i < 0 || hit.instanceId === undefined || !hit.face) return null;
-    const entry = this.entries[i]!;
-    return entry.slotBase[hit.instanceId]! + entry.vertexSurface[hit.face.a]!;
+  /**
+   * What a hit on one of the children names, or `null` for a hit on anything
+   * else. Styled per surface, the hit surface's own slot and its entries in
+   * the slot tables; per instance, the instance's slot, and the surface it
+   * hit through `vertexSurface` and the instance's own surface count.
+   */
+  hitOf(
+    hit: Intersection<Object3D>,
+    tables: {
+      readonly slotObjects: Uint32Array;
+      readonly slotSurfaces: Uint32Array;
+    },
+  ): InstanceHit | null {
+    const e = this.meshes.indexOf(hit.object as InstancedMesh);
+    if (e < 0 || hit.instanceId === undefined || !hit.face) return null;
+    const entry = this.entries[e]!;
+    const i = hit.instanceId;
+    const ordinal = entry.vertexSurface[hit.face.a]!;
+    if (entry.surfaceOffset) {
+      const slot = entry.slotBase[i]!;
+      return {
+        slot,
+        objectIndex: tables.slotObjects[slot]!,
+        surfaceIndex: entry.surfaceOffset[i]! + entry.surfaceIndices[ordinal]!,
+      };
+    }
+    const slot = entry.slotBase[i]! + ordinal;
+    return {
+      slot,
+      objectIndex: tables.slotObjects[slot]!,
+      surfaceIndex: tables.slotSurfaces[slot]!,
+    };
+  }
+
+  /** The slots template vertex `v` of instance `i` of child `e` reads: its
+   *  own, and styled per instance the template surface's. */
+  slotsOfVertex(
+    e: number,
+    i: number,
+    v: number,
+  ): { readonly slot: number; readonly templateSlot?: number } {
+    const entry = this.entries[e]!;
+    const ordinal = entry.vertexSurface[v]!;
+    if (entry.templateSlotBase === undefined) {
+      return { slot: entry.slotBase[i]! + ordinal };
+    }
+    return {
+      slot: entry.slotBase[i]!,
+      templateSlot: entry.templateSlotBase + ordinal,
+    };
   }
 
   /** Triangles of the instances whose object `hidden` does not mark. */

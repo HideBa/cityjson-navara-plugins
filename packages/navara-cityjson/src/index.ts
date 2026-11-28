@@ -95,6 +95,7 @@ export type { CityStyleUniforms, SlotTables } from "./cityStyle";
 export {
   SLOT_HIDDEN,
   SLOT_HOVERED,
+  SLOT_OVERRIDE,
   SLOT_SELECTED,
   SLOT_TEXTURED,
 } from "./slotFlags";

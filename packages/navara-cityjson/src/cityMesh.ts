@@ -360,12 +360,12 @@ export class CityMeshArraysMesh {
     const meshes = [this.object3d, ...this.instances.objects];
     for (const hit of raycaster.intersectObjects(meshes, false)) {
       if (!hit.face) continue;
-      const slot =
-        this.instances.slotOfHit(hit) ?? this.arrays.slots[hit.face.a]!;
+      const instance = this.instances.hitOf(hit, this.arrays);
+      const slot = instance?.slot ?? this.arrays.slots[hit.face.a]!;
       if (this.style.isHidden(slot)) continue;
       return {
-        objectIndex: this.arrays.slotObjects[slot]!,
-        surfaceIndex: this.arrays.slotSurfaces[slot]!,
+        objectIndex: instance?.objectIndex ?? this.arrays.slotObjects[slot]!,
+        surfaceIndex: instance?.surfaceIndex ?? this.arrays.slotSurfaces[slot]!,
         distance: hit.distance,
       };
     }

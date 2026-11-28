@@ -16,7 +16,13 @@ import {
   SlotStyle,
 } from "../src/cityStyle";
 import { DEFAULT_HIGHLIGHT_RGB } from "../src/surfaceColorLayers";
-import { SLOT_HIDDEN, SLOT_SELECTED, SLOT_TEXTURED } from "../src/slotFlags";
+import {
+  SLOT_HIDDEN,
+  SLOT_OVERRIDE,
+  SLOT_SELECTED,
+  SLOT_TEXTURED,
+} from "../src/slotFlags";
+import { NO_OBJECT, WHOLE_OBJECT } from "@cityjson/navara-core";
 
 function lambertShader(): WebGLProgramParametersWithUniforms {
   return {
@@ -180,7 +186,7 @@ describe("CityStyleMaterial", () => {
     expect(shader.vertexShader).toMatch(/attribute uint citySlot;/);
   });
 
-  it("adds an instance's slot base under USE_INSTANCING, in the lit and depth material", () => {
+  it("reads an instance's slots under USE_INSTANCING, in the lit and depth material", () => {
     const uniforms = createStyleUniforms(
       new CityStyleTexture(4),
       DEFAULT_HIGHLIGHT_RGB,
@@ -196,10 +202,20 @@ describe("CityStyleMaterial", () => {
     for (const shader of [lit, depth]) {
       // An integer input, declared only where three binds instances.
       expect(shader.vertexShader).toMatch(
-        /#ifdef USE_INSTANCING\s+attribute uint cityInstanceSlot;\s+#endif/,
+        /#ifdef USE_INSTANCING\s+attribute uint cityInstanceSlot;\s+attribute uint cityTemplateSlot;\s+#endif/,
       );
-      expect(shader.vertexShader).toMatch(
-        /#ifdef USE_INSTANCING\s+i \+= int\(cityInstanceSlot\);\s+#endif/,
+      // Per surface: the surface's own slot.
+      expect(shader.vertexShader).toContain(
+        "cityTexelAt(int(citySlot + cityInstanceSlot))",
+      );
+      // Per instance: the instance's flags, and its colour when a style
+      // overrides the template's.
+      expect(shader.vertexShader).toContain(
+        "cityTexelAt(int(cityInstanceSlot))",
+      );
+      expect(shader.vertexShader).toContain(`& ${SLOT_OVERRIDE}`);
+      expect(shader.vertexShader).toContain(
+        "cityTexelAt(int(cityTemplateSlot + citySlot))",
       );
     }
   });
@@ -286,5 +302,52 @@ describe("SlotStyle", () => {
     style.setHighlight([b], b);
     const highlight = DEFAULT_HIGHLIGHT_RGB.highlight;
     expect(style.drawnColor(1)[0]).toBeCloseTo(highlight[0], 6);
+  });
+});
+
+describe("SlotStyle styled per instance", () => {
+  // Slot 0: an own surface of object 0. Slots 1-2: a template's two
+  // surfaces. Slots 3-4: two instances, of objects 0 and 1.
+  const tables = {
+    slotObjects: Uint32Array.from([0, NO_OBJECT, NO_OBJECT, 0, 1]),
+    slotSurfaces: Uint32Array.from([0, 0, 1, WHOLE_OBJECT, WHOLE_OBJECT]),
+    slotTextures: Int32Array.from([-1, -1, -1, -1, -1]),
+    objectKeys: ["a", "b"],
+  };
+  const base = [0, 0, 0, 1, 0, 0, 0, 1, 0, NaN, NaN, NaN, NaN, NaN, NaN];
+
+  it("draws an instance in its template's colours until a style colours it", () => {
+    const style = new SlotStyle(tables, DEFAULT_HIGHLIGHT_RGB);
+    style.setColors(base);
+    expect(style.styleTexture.texel(3)[3] & SLOT_OVERRIDE).toBe(0);
+    expect(style.drawnColor(3, 1)).toEqual([1, 0, 0]);
+    expect(style.drawnColor(3, 2)).toEqual([0, 1, 0]);
+    const styled = [...base];
+    styled.splice(9, 3, 0, 0, 1);
+    style.setColors(styled);
+    expect(style.styleTexture.texel(3)[3] & SLOT_OVERRIDE).toBe(SLOT_OVERRIDE);
+    expect(style.drawnColor(3, 1)).toEqual([0, 0, 1]);
+    expect(style.drawnColor(3, 2)).toEqual([0, 0, 1]);
+    expect(style.drawnColor(4, 1)).toEqual([1, 0, 0]);
+    style.setColors(base);
+    expect(style.drawnColor(3, 2)).toEqual([0, 1, 0]);
+  });
+
+  it("hides and highlights an instance through its own slot", () => {
+    const style = new SlotStyle(tables, DEFAULT_HIGHLIGHT_RGB);
+    style.setColors(base);
+    style.setHidden(Uint8Array.from([0, 1]));
+    expect(style.isHidden(4)).toBe(true);
+    expect(style.isHidden(3)).toBe(false);
+    // A template's slots belong to no object and are never hidden.
+    expect(style.isHidden(1)).toBe(false);
+    expect(style.isHidden(2)).toBe(false);
+    style.setHighlight(
+      [{ kind: "surface", layerId: "L", objectId: "a", surfaceIndex: 2 }],
+      null,
+    );
+    const highlight = DEFAULT_HIGHLIGHT_RGB.highlight;
+    expect(style.drawnColor(3, 1)[0]).toBeCloseTo(highlight[0], 6);
+    expect(style.styleTexture.texel(1)[3]).toBe(0);
   });
 });

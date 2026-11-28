@@ -7,6 +7,7 @@ import type {
   AppearanceTheme,
   CityModel,
   SurfaceStyleEvaluator,
+  TemplateStyle,
 } from "@cityjson/navara-core";
 import type { CityColors } from "./cityColors";
 import type { GeodeticBounds } from "./enuPlacement";
@@ -51,6 +52,10 @@ export interface AddCityModelOptions {
    * semantic colours. Changed afterwards through `setAppearance`.
    */
   readonly appearance?: AppearanceTheme | null;
+  /** How instanced templates are styled (`TemplateStyle`): per surface (the
+   *  default) or per instance. Changed afterwards through
+   *  `setTemplateStyle`. */
+  readonly templateStyle?: TemplateStyle;
   /**
    * The DATASET's URL, which relative texture image paths resolve against
    * (`appearances/x.jpg` next to `rotterdam.jsonl`). `null` for a layer that
@@ -111,6 +116,9 @@ export interface CityModelHandle {
    *  the same seam as `setLod`. Textures load progressively: a surface keeps
    *  its colour until its image is ready. */
   setAppearance(theme: AppearanceTheme | null): void;
+  /** Rebuilds geometry with instanced templates styled per surface or per
+   *  instance — the same seam as `setLod`. */
+  setTemplateStyle(style: TemplateStyle): void;
   setHighlight(sel: readonly Selection[], hovered?: Selection): void;
   /** Always returns a `SurfaceSelection`; the app narrows it per `PickMode`. */
   resolvePick(pick: PickedFeatureLike | ScreenPoint): Selection | null;
