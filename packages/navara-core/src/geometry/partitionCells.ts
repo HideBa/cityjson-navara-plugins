@@ -12,7 +12,8 @@
  * An object lies wholly in the cell of its centre, so an object never splits
  * across two draws. An instanced template (`arrays.instanced`) is split
  * into one entry per cell, by the cell of each instance's translation; the
- * entries share the template's arrays and keep their slots. Engine-free.
+ * entries share the template's arrays and keep their slots (and, styled per
+ * instance, the template's slots and the own counts). Engine-free.
  */
 import type {
   CityMeshArrays,
@@ -229,15 +230,19 @@ export function partitionCells(
     for (const members of byCell.values()) {
       const matrices = new Float32Array(members.length * 16);
       const slotBase = new Uint32Array(members.length);
+      const offsets = entry.surfaceOffset;
+      const surfaceOffset = offsets ? new Uint32Array(members.length) : null;
       members.forEach((i, j) => {
         matrices.set(entry.matrices.subarray(i * 16, i * 16 + 16), j * 16);
         slotBase[j] = entry.slotBase[i]!;
+        if (surfaceOffset) surfaceOffset[j] = offsets![i]!;
       });
       splitEntries.push({
         ...entry,
         count: members.length,
         matrices,
         slotBase,
+        ...(surfaceOffset ? { surfaceOffset } : {}),
       });
     }
   }

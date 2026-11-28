@@ -154,12 +154,15 @@ export {
 export type {
   CityMeshArrays,
   InstancedTemplate,
+  TemplateStyle,
   TextureGroup,
 } from "./geometry/buildCityMeshArrays";
 export {
   buildCityMeshArrays,
   computeOriginOffset,
   MAX_INSTANCED_EXTENT,
+  NO_OBJECT,
+  WHOLE_OBJECT,
 } from "./geometry/buildCityMeshArrays";
 export type { MeshCell, PartitionedArrays } from "./geometry/partitionCells";
 export { partitionCells } from "./geometry/partitionCells";

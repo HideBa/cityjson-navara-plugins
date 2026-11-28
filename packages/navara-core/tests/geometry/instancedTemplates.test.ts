@@ -12,6 +12,12 @@ import {
   type InstancedTemplate,
 } from "../../src/geometry/buildCityMeshArrays";
 import { partitionCells } from "../../src/geometry/partitionCells";
+import type { LodSelection } from "../../src/geometry/lodSelection";
+import {
+  NO_OBJECT,
+  WHOLE_OBJECT,
+  type TemplateStyle,
+} from "../../src/geometry/buildCityMeshArrays";
 import { objectWithSurfaces } from "../../src/citymodel/implicitSurfaces";
 import { SURFACE_COLORS_LINEAR } from "../../src/styling/surfaceColors";
 import { createVertexPlacer } from "../../src/geo/vertexPlacer";
@@ -344,5 +350,203 @@ describe("instanced templates", () => {
     // Identity does not move.
     expect(cut.slotObjects).toBe(arrays.slotObjects);
     expectSamePlaces(cut, arrays, 1e-6);
+  });
+});
+
+/** FNV-1a over every array and field a build emits, in a fixed order: two
+ *  builds with one digest are the same bytes. */
+function digest(arrays: CityMeshArrays): string {
+  let h = 0x811c9dc5;
+  const bytes = (view: ArrayBufferView) => {
+    const b = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+    for (let i = 0; i < b.length; i++) h = Math.imul(h ^ b[i]!, 0x01000193);
+  };
+  const text = (value: unknown) =>
+    bytes(new TextEncoder().encode(JSON.stringify(value)));
+  const { instanced, ...rest } = arrays;
+  for (const key of Object.keys(rest).sort()) {
+    const value = (rest as Record<string, unknown>)[key];
+    text(key);
+    if (ArrayBuffer.isView(value)) bytes(value);
+    else text(value ?? null);
+  }
+  for (const entry of instanced ?? []) {
+    for (const key of Object.keys(entry).sort()) {
+      const value = (entry as unknown as Record<string, unknown>)[key];
+      text(key);
+      if (ArrayBuffer.isView(value)) bytes(value);
+      else text(value);
+    }
+  }
+  return (h >>> 0).toString(16);
+}
+
+describe("instanced templates styled per surface (the default)", () => {
+  const own = surface("WallSurface", [
+    [155090, 463090, 0],
+    [155095, 463090, 0],
+    [155095, 463095, 3],
+  ]);
+  const mirror = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  const model = forest(
+    [
+      tree("t0", [155100, 463100, 0], turnAndScale(0.3, 1.5), 0, [own]),
+      tree("t1", [155400, 463700, 2], turnAndScale(2.1, 0.8)),
+      tree("t2", [155900, 463900, 1], turnAndScale(-1, 3), 1),
+      tree("m", [155300, 463300, 0], mirror),
+      tree("t3", [155950, 463100, 0], turnAndScale(1, 1), 1),
+    ],
+    [boxTemplate(0), boxTemplate(1, { lod: "1" })],
+  );
+
+  it("builds what it always has", () => {
+    ensureProjDef(7415);
+    const [lng, lat] = proj4("EPSG:7415", "WGS84", [155500, 463500]) as [
+      number,
+      number,
+    ];
+    const frame = makeEnuFrame(lng, lat, 43);
+    const origin: Vec3 = [155500, 463500, 0];
+    const plain = buildCityMeshArrays(model, "L", origin);
+    const placed = buildCityMeshArrays(
+      model,
+      "L",
+      [0, 0, 0],
+      null,
+      null,
+      null,
+      SURFACE_COLORS_LINEAR,
+      null,
+      createVertexPlacer({ epsg: 7415, frame, heightOffset: 43 }),
+    );
+    // Both templates instanced, the mirrored placement baked.
+    expect(plain.instanced).toHaveLength(2);
+    expect(plain.slots.length).toBeGreaterThan(3);
+    expect({
+      plain: digest(plain),
+      lod: digest(buildCityMeshArrays(model, "L", origin, ["2"])),
+      placed: digest(placed),
+      cells: digest(partitionCells(placed, 250).arrays),
+    }).toEqual({
+      plain: "4b0c5ad1",
+      lod: "d2b4a2f4",
+      placed: "233fdac6",
+      cells: "6b3ad4d",
+    });
+    const surfaceMode = (lod: LodSelection) =>
+      buildCityMeshArrays(
+        model,
+        "L",
+        origin,
+        lod,
+        null,
+        null,
+        SURFACE_COLORS_LINEAR,
+        null,
+        null,
+        "surface",
+      );
+    expect(digest(surfaceMode(null))).toBe(digest(plain));
+    expect(digest(surfaceMode(["2"]))).toBe(
+      digest(buildCityMeshArrays(model, "L", origin, ["2"])),
+    );
+  });
+});
+
+describe("instanced templates styled per instance", () => {
+  const own = surface("WallSurface", [
+    [155090, 463090, 0],
+    [155095, 463090, 0],
+    [155095, 463095, 3],
+  ]);
+  const model = forest([
+    tree("t0", [155100, 463100, 0], turnAndScale(0.3, 1.5), 0, [own]),
+    tree("t1", [155400, 463700, 2], turnAndScale(2.1, 0.8)),
+    tree("t2", [155900, 463900, 1], turnAndScale(-1, 3)),
+  ]);
+  const origin: Vec3 = [155500, 463500, 0];
+  const build = (m: CityModel, style: TemplateStyle) =>
+    buildCityMeshArrays(
+      m,
+      "L",
+      origin,
+      null,
+      null,
+      null,
+      SURFACE_COLORS_LINEAR,
+      null,
+      null,
+      style,
+    );
+
+  it("gives each template surface one slot and each placement one slot", () => {
+    const arrays = build(model, "instance");
+    expect(arrays.templateStyle).toBe("instance");
+    const entry = arrays.instanced![0]!;
+    // The own wall, then the box's six surfaces once, then three trees.
+    expect(arrays.slotObjects.length).toBe(1 + 6 + 3);
+    expect(arrays.slotObjects[0]).toBe(0);
+    expect(arrays.slotSurfaces[0]).toBe(0);
+    const t = entry.templateSlotBase!;
+    expect(t).toBe(1);
+    expect([...arrays.slotObjects.subarray(t, t + 6)]).toEqual(
+      Array(6).fill(NO_OBJECT),
+    );
+    // A template surface's colour is its base colour.
+    const ground = SURFACE_COLORS_LINEAR.GroundSurface;
+    expect(arrays.slotColors.subarray(t * 3, t * 3 + 3)).toEqual(
+      Float32Array.of(ground.r, ground.g, ground.b),
+    );
+    expect([...entry.slotBase]).toEqual([7, 8, 9]);
+    expect([...arrays.slotObjects.subarray(7)]).toEqual([0, 1, 2]);
+    expect([...arrays.slotSurfaces.subarray(7)]).toEqual(
+      Array(3).fill(WHOLE_OBJECT),
+    );
+    // An instance has no colour of its own until a style gives it one.
+    expect(Number.isNaN(arrays.slotColors[7 * 3]!)).toBe(true);
+    // The own count, so a hit still names the object's whole-list index.
+    expect([...entry.surfaceOffset!]).toEqual([1, 0, 0]);
+    expect(arrays.triangleCount).toBe(build(model, "surface").triangleCount);
+  });
+
+  it("draws the same geometry as per surface", () => {
+    const a = build(model, "instance");
+    const b = build(model, "surface");
+    expect(a.positions).toEqual(b.positions);
+    expect(a.slots).toEqual(b.slots);
+    expect(a.instanced![0]!.matrices).toEqual(b.instanced![0]!.matrices);
+    expect(a.instanced![0]!.positions).toEqual(b.instanced![0]!.positions);
+    expect(b.templateStyle).toBeUndefined();
+    expect(b.instanced![0]!.templateSlotBase).toBeUndefined();
+  });
+
+  it("styles a baked placement per surface", () => {
+    const mirror = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    const arrays = build(
+      forest([tree("m", [155100, 463100, 0], mirror)]),
+      "instance",
+    );
+    expect(arrays.instanced).toBeNull();
+    expect([...arrays.slotSurfaces]).toEqual([0, 1, 2, 3, 4, 5]);
+    expect([...arrays.slotObjects]).toEqual([0, 0, 0, 0, 0, 0]);
+  });
+
+  it("keeps the template's slots and the own counts when split by cell", () => {
+    const arrays = build(model, "instance");
+    const { arrays: cut } = partitionCells(arrays, 250);
+    const entries = cut.instanced!;
+    expect(entries).toHaveLength(3);
+    for (const entry of entries) expect(entry.templateSlotBase).toBe(1);
+    const byBase = new Map(
+      entries.map((e) => [e.slotBase[0]!, e.surfaceOffset![0]!]),
+    );
+    expect(byBase).toEqual(
+      new Map([
+        [7, 1],
+        [8, 0],
+        [9, 0],
+      ]),
+    );
+    expect(cut.templateStyle).toBe("instance");
   });
 });

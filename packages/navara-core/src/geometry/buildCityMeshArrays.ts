@@ -81,10 +81,36 @@ export interface InstancedTemplate {
   /** 16 per instance, column-major: centred template vertex to the build's
    *  frame (local ENU metres with a placer, source deltas without). */
   readonly matrices: Float32Array;
-  /** Per instance, the slot of its first drawn surface; the slot of a vertex
-   *  is `slotBase[i] + vertexSurface[v]`. */
+  /** Per surface: per instance, the slot of its first drawn surface; the
+   *  slot of a vertex is `slotBase[i] + vertexSurface[v]`. Per instance:
+   *  per instance, its one slot. */
   readonly slotBase: Uint32Array;
+  /** Per instance only: the slot of the template's first drawn surface,
+   *  shared by every instance of the entry; a vertex's template slot is
+   *  `templateSlotBase + vertexSurface[v]`. */
+  readonly templateSlotBase?: number;
+  /** Per instance only: per instance, its object's own surface count, so a
+   *  vertex's index in the object's whole surface list is
+   *  `surfaceOffset[i] + surfaceIndices[vertexSurface[v]]`. */
+  readonly surfaceOffset?: Uint32Array;
 }
+
+/**
+ * How an instanced template is styled. `"surface"`: every drawn surface of
+ * every instance is a slot of its own. `"instance"`: each drawn surface of a
+ * template is one slot shared by its instances (its base colour), and each
+ * instance is one slot (its flags and, when a style colours it, its colour),
+ * so a style colours a placed object as a whole. Baked placements and own
+ * surfaces are styled per surface either way.
+ */
+export type TemplateStyle = "surface" | "instance";
+
+/** `slotObjects` of a slot that belongs to no object: a template surface
+ *  shared by the instances of a build styled per instance. */
+export const NO_OBJECT = 0xffffffff;
+/** `slotSurfaces` of a slot that stands for its whole object: an instance of
+ *  a build styled per instance. */
+export const WHOLE_OBJECT = 0xffffffff;
 
 /** A placed template wider than this, in metres along any axis, is baked:
  *  a matrix linearised at the template's centre is exact only nearby. */
@@ -116,20 +142,29 @@ export interface CityMeshArrays {
    *  {@link InstancedTemplate.slotBase}. */
   readonly slots: Uint32Array;
   /** Per slot, its object index (into `objectKeys`). The ordinary slots come
-   *  first, then one per drawn template surface per instance. */
+   *  first, then the instances' slots: per surface, one per drawn template
+   *  surface per instance; per instance, per entry the template's drawn
+   *  surfaces ({@link NO_OBJECT}) followed by one per instance. */
   readonly slotObjects: Uint32Array;
   /** Per slot, its surface index within the object's whole surface list
-   *  (`objectSurfaces`: own surfaces, then the template's). */
+   *  (`objectSurfaces`: own surfaces, then the template's). Per instance, a
+   *  template surface's slot holds its index in the template and an
+   *  instance's slot holds {@link WHOLE_OBJECT}. */
   readonly slotSurfaces: Uint32Array;
   /** Per slot, the image it is drawn with, or -1 (untextured, or no texture
    *  theme). */
   readonly slotTextures: Int32Array;
   /** Per slot, its base colour (semantic or material), linear rgb, 3 per
-   *  slot — what a style texture starts from. */
+   *  slot — what a style texture starts from. An instance's slot (per
+   *  instance) holds NaN: it shows its template's colours until a style
+   *  colours it. */
   readonly slotColors: Float32Array;
   /** The templates drawn once per placement, or `null`/absent when there are
    *  none. `triangleCount` includes their instances' triangles. */
   readonly instanced?: ReadonlyArray<InstancedTemplate> | null;
+  /** `"instance"` when the build styled its instances per instance; absent
+   *  for per surface. */
+  readonly templateStyle?: TemplateStyle;
 }
 
 /** One drawable surface, resolved in pass 1 and written in pass 2. */
@@ -215,6 +250,7 @@ export function buildCityMeshArrays(
   surfaceColors: Record<BuildingSurfaceType, LinearRGB> = SURFACE_COLORS_LINEAR,
   visibleObjectIds: ReadonlySet<string> | null = null,
   place: VertexPlacer | null = null,
+  templateStyle: TemplateStyle = "surface",
 ): CityMeshArrays {
   const objectKeys: string[] = [];
   const objectTypes: string[] = [];
@@ -432,8 +468,18 @@ export function buildCityMeshArrays(
       : new Uint32Array(totalTriangles * 3);
   const textureGroups: TextureGroup[] | null = anyTextured ? [] : null;
   const slotCount = pending.length;
+  const perInstance = templateStyle === "instance";
   let instanceSlots = 0;
-  for (const c of candidates) instanceSlots += c.prepared.surfaceIndices.length;
+  if (perInstance) {
+    const templates = new Set<PreparedTemplate>();
+    for (const c of candidates) templates.add(c.prepared);
+    instanceSlots = candidates.length;
+    for (const t of templates) instanceSlots += t.surfaceIndices.length;
+  } else {
+    for (const c of candidates) {
+      instanceSlots += c.prepared.surfaceIndices.length;
+    }
+  }
   const allSlots = slotCount + instanceSlots;
   const slots = new Uint32Array(vertexCount);
   const slotObjects = new Uint32Array(allSlots);
@@ -533,8 +579,7 @@ export function buildCityMeshArrays(
     vertexWrite += vertices.length;
   }
 
-  // The instances' slots, after the ordinary ones: per entry, instance by
-  // instance, one per drawn template surface.
+  // The instances' slots, after the ordinary ones.
   const instanced = writeInstances(
     candidates,
     slotCount,
@@ -542,6 +587,7 @@ export function buildCityMeshArrays(
     slotSurfaces,
     slotTextures,
     slotColors,
+    perInstance,
   );
   for (const entry of instanced ?? []) {
     totalTriangles += entry.triangleCount * entry.count;
@@ -562,6 +608,7 @@ export function buildCityMeshArrays(
     slotTextures,
     slotColors,
     instanced,
+    ...(perInstance ? { templateStyle } : {}),
   };
 }
 
@@ -839,8 +886,12 @@ function instanceMatrix(
   return out;
 }
 
-/** Groups the instances by prepared template into entries and writes their
- *  slots from `firstSlot` on. */
+/**
+ * Groups the instances by prepared template into entries and writes their
+ * slots from `firstSlot` on, entry by entry. Per surface: instance by
+ * instance, one per drawn template surface. Per instance (`perInstance`):
+ * the template's drawn surfaces once, then one per instance.
+ */
 function writeInstances(
   candidates: ReadonlyArray<{
     readonly prepared: PreparedTemplate;
@@ -853,6 +904,7 @@ function writeInstances(
   slotSurfaces: Uint32Array,
   slotTextures: Int32Array,
   slotColors: Float32Array,
+  perInstance: boolean,
 ): InstancedTemplate[] | null {
   if (candidates.length === 0) return null;
   const groups = new Map<PreparedTemplate, number[]>();
@@ -867,6 +919,44 @@ function writeInstances(
     const drawn = prepared.surfaceIndices.length;
     const matrices = new Float32Array(members.length * 16);
     const slotBase = new Uint32Array(members.length);
+    if (perInstance) {
+      const templateSlotBase = slot;
+      for (let k = 0; k < drawn; k++, slot++) {
+        slotObjects[slot] = NO_OBJECT;
+        slotSurfaces[slot] = prepared.surfaceIndices[k]!;
+        slotTextures[slot] = -1;
+        slotColors[slot * 3] = prepared.colors[k * 3]!;
+        slotColors[slot * 3 + 1] = prepared.colors[k * 3 + 1]!;
+        slotColors[slot * 3 + 2] = prepared.colors[k * 3 + 2]!;
+      }
+      const surfaceOffset = new Uint32Array(members.length);
+      members.forEach((candidate, i) => {
+        const c = candidates[candidate]!;
+        matrices.set(c.matrix, i * 16);
+        slotBase[i] = slot;
+        surfaceOffset[i] = c.ownCount;
+        slotObjects[slot] = c.objectIdx;
+        slotSurfaces[slot] = WHOLE_OBJECT;
+        slotTextures[slot] = -1;
+        slotColors.fill(NaN, slot * 3, slot * 3 + 3);
+        slot++;
+      });
+      entries.push({
+        templateId: prepared.templateId,
+        positions: prepared.positions,
+        normals: prepared.normals,
+        indices: prepared.indices,
+        vertexSurface: prepared.vertexSurface,
+        surfaceIndices: prepared.surfaceIndices,
+        triangleCount: prepared.triangleCount,
+        count: members.length,
+        matrices,
+        slotBase,
+        templateSlotBase,
+        surfaceOffset,
+      });
+      continue;
+    }
     members.forEach((candidate, i) => {
       const c = candidates[candidate]!;
       matrices.set(c.matrix, i * 16);
