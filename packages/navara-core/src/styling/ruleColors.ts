@@ -25,6 +25,7 @@ import {
   type SurfaceStyleEvaluator,
 } from "./buildStyleColors";
 import { srgbHexToLinear, type RGB } from "./srgb";
+import type { InstanceStyleEntry } from "./instanceStyle";
 
 const linearCache = new Map<string, RGB>();
 function cachedLinear(hex: string): RGB {
@@ -114,6 +115,8 @@ export function buildSlotRuleColors(
   objectKeys: ReadonlyArray<string>,
   rules: ReadonlyArray<Rule>,
   slotColors: Float32Array,
+  /** The build's instanced entries (`CityMeshArrays.instanced`). */
+  instanced?: ReadonlyArray<InstanceStyleEntry> | null,
 ): Float32Array | null {
   const evaluate = compileRuleEvaluator(rules);
   if (!evaluate) return null;
@@ -125,5 +128,6 @@ export function buildSlotRuleColors(
     objectKeys,
     evaluate,
     slotColors,
+    instanced,
   );
 }

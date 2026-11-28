@@ -226,6 +226,11 @@ export {
   surfaceListCache,
 } from "./styling/buildStyleColors";
 export {
+  instanceSlotEntries,
+  instanceStyleColor,
+  type InstanceStyleEntry,
+} from "./styling/instanceStyle";
+export {
   buildSlotRuleColors,
   compileRuleEvaluator,
 } from "./styling/ruleColors";

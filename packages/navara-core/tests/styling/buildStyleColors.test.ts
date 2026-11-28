@@ -4,6 +4,8 @@ import {
   type SurfaceStyleEvaluator,
 } from "../../src/styling/buildStyleColors";
 import type { CityModel, CityObject, Surface } from "../../src/citymodel/types";
+import { buildCityMeshArrays } from "../../src/geometry/buildCityMeshArrays";
+import { SURFACE_COLORS_LINEAR } from "../../src/styling/surfaceColors";
 
 function makeSurface(type: Surface["type"]): Surface {
   return {
@@ -196,5 +198,140 @@ describe("buildSlotStyleColors", () => {
       new Float32Array(3),
     );
     expect(seen).toEqual([{ b3_dak_type: "slanted", shared: "part" }]);
+  });
+});
+
+describe("buildSlotStyleColors styled per instance", () => {
+  const p = (x: number, y: number, z: number): [number, number, number] => [
+    x,
+    y,
+    z,
+  ];
+  const face = (type: Surface["type"], ring: [number, number, number][]) => ({
+    type,
+    rings: [ring],
+    attributes: {},
+    lod: "2",
+  });
+  const [a, b, c, d] = [p(-1, -1, 0), p(1, -1, 0), p(1, 1, 0), p(-1, 1, 0)];
+  const [e, f, g, h] = [p(-1, -1, 6), p(1, -1, 6), p(1, 1, 6), p(-1, 1, 6)];
+  const box = {
+    id: 0,
+    name: null,
+    lod: "2",
+    surfaces: [
+      face("GroundSurface", [a, d, c, b]),
+      face("WallSurface", [a, b, f, e]),
+      face("WallSurface", [b, c, g, f]),
+      face("WallSurface", [c, d, h, g]),
+      face("WallSurface", [d, a, e, h]),
+      face("RoofSurface", [e, f, g, h]),
+    ],
+  };
+  const tree = (id: string, x: number, own: Surface[] = []): CityObject => ({
+    id,
+    objectType: "SolitaryVegetationObject",
+    attributes: { height: x },
+    surfaces: own,
+    bbox: [x - 1, -1, 0, x + 1, 1, 6],
+    children: [],
+    parents: [],
+    lod: "2",
+    implicitGeometry: {
+      templateId: 0,
+      referencePoint: p(x, 0, 0),
+      transformationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+    },
+  });
+  const own = face("WallSurface", [p(-9, 0, 0), p(-8, 0, 0), p(-8, 0, 3)]);
+  const model: CityModel = {
+    sourceEncoding: "cityjson",
+    metadata: {},
+    bbox: [-10, -1, 0, 30, 1, 6],
+    objects: { t0: tree("t0", 0, [own]), t1: tree("t1", 20) },
+    vertexCount: 0,
+    implicitTemplates: new Map([[0, box]]),
+  };
+  const arrays = buildCityMeshArrays(
+    model,
+    "L",
+    [0, 0, 0],
+    null,
+    null,
+    null,
+    SURFACE_COLORS_LINEAR,
+    null,
+    null,
+    "instance",
+  );
+  const run = (evaluate: SurfaceStyleEvaluator) =>
+    buildSlotStyleColors(
+      model,
+      arrays.slotObjects,
+      arrays.slotSurfaces,
+      arrays.objectKeys,
+      evaluate,
+      arrays.slotColors,
+      arrays.instanced,
+    );
+  const entry = arrays.instanced![0]!;
+
+  it("asks once per instance per semantic type, on its first surface of that type", () => {
+    const calls: string[] = [];
+    run((surface, object) => {
+      calls.push(
+        `${object.objectId} ${surface.surfaceIndex} ${surface.surface.type}`,
+      );
+      return null;
+    });
+    expect(calls).toEqual([
+      // t0's own wall, per surface.
+      "t0 0 WallSurface",
+      // Each instance: ground, the first wall, the roof, by whole-list index.
+      "t0 1 GroundSurface",
+      "t0 2 WallSurface",
+      "t0 6 RoofSurface",
+      "t1 0 GroundSurface",
+      "t1 1 WallSurface",
+      "t1 5 RoofSurface",
+    ]);
+  });
+
+  it("colours the whole instance with the first colour, and leaves the rest to the template", () => {
+    const roof: [number, number, number] = [0.1, 0.2, 0.3];
+    const colors = run((surface, object) =>
+      surface.surface.type === "RoofSurface" && object.objectId === "t1"
+        ? roof
+        : null,
+    )!;
+    const [i0, i1] = entry.slotBase;
+    expect([...colors.subarray(i1! * 3, i1! * 3 + 3)]).toEqual([
+      ...Float32Array.from(roof),
+    ]);
+    expect(Number.isNaN(colors[i0! * 3]!)).toBe(true);
+    // The template's own slots keep their base colours.
+    const t = entry.templateSlotBase!;
+    expect(colors.subarray(t * 3, (t + 6) * 3)).toEqual(
+      arrays.slotColors.subarray(t * 3, (t + 6) * 3),
+    );
+    // Ground answers before roof: the first type in template order wins.
+    const first = run((surface) =>
+      surface.surface.type === "WallSurface"
+        ? [1, 0, 0]
+        : surface.surface.type === "GroundSurface"
+          ? [0, 1, 0]
+          : null,
+    )!;
+    expect([...first.subarray(i0! * 3, i0! * 3 + 3)]).toEqual([0, 1, 0]);
+    // The template surface's base colour is what the evaluator is told.
+    const bases: number[][] = [];
+    run((surface, _o, base) => {
+      if (surface.surface.type === "RoofSurface") bases.push([...base!]);
+      return null;
+    });
+    const roofBase = SURFACE_COLORS_LINEAR.RoofSurface;
+    expect(bases[0]).toEqual([
+      ...Float32Array.of(roofBase.r, roofBase.g, roofBase.b),
+    ]);
   });
 });

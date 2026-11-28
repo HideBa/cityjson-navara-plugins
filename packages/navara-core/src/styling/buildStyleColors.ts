@@ -21,6 +21,12 @@ import { inheritedAttributes } from "../citymodel/inheritedAttributes";
 import { objectSurfaces } from "../citymodel/implicitSurfaces";
 import type { CityModel, CityObject, Surface } from "../citymodel/types";
 import type { RGB } from "./srgb";
+import {
+  instanceSlotEntries,
+  instanceStyleColor,
+  type InstanceStyleEntry,
+} from "./instanceStyle";
+import { NO_OBJECT, WHOLE_OBJECT } from "../geometry/buildCityMeshArrays";
 
 export interface SurfaceInfo {
   /** Index of the surface within the object's whole surface list
@@ -62,6 +68,10 @@ export type SurfaceStyleEvaluator = (
  * surface, so the evaluator runs once per surface and the result is what a
  * style texture holds, never a per-vertex buffer.
  *
+ * A build styled per instance (`instanced` entries with a
+ * `templateSlotBase`) colours each instance slot by `instanceStyleColor`,
+ * and leaves its template's slots at their base colours.
+ *
  * Returns null when the evaluator matched nothing, so the caller keeps the
  * base colours without holding a second identical array.
  */
@@ -72,13 +82,46 @@ export function buildSlotStyleColors(
   objectKeys: ReadonlyArray<string>,
   evaluate: SurfaceStyleEvaluator,
   slotColors: Float32Array,
+  /** The build's instanced entries (`CityMeshArrays.instanced`). */
+  instanced?: ReadonlyArray<InstanceStyleEntry> | null,
 ): Float32Array | null {
   const result = Float32Array.from(slotColors);
   let anyChange = false;
   const attributeCache = new Map<number, Readonly<Record<string, unknown>>>();
   const surfaces = surfaceListCache(model);
+  const instances = instanceSlotEntries(instanced);
 
   for (let slot = 0; slot < slotObjects.length; slot++) {
+    const objIdx = slotObjects[slot]!;
+    if (objIdx === NO_OBJECT) continue;
+    if (slotSurfaces[slot] === WHOLE_OBJECT) {
+      const entry = instances.get(slot);
+      const objectId = objectKeys[objIdx];
+      const object =
+        objectId === undefined ? undefined : model.objects[objectId];
+      if (!entry || !object || objectId === undefined) continue;
+      let attributes = attributeCache.get(objIdx);
+      if (!attributes) {
+        attributes = inheritedAttributes(object, (id) => model.objects[id]);
+        attributeCache.set(objIdx, attributes);
+      }
+      const objectInfo = { objectId, object, attributes };
+      const rgb = instanceStyleColor(
+        surfaces(object),
+        object.surfaces.length,
+        entry,
+        slotColors,
+        (surfaceIndex, surface, base) =>
+          evaluate({ surfaceIndex, surface }, objectInfo, base),
+      );
+      if (rgb) {
+        result[slot * 3] = rgb[0];
+        result[slot * 3 + 1] = rgb[1];
+        result[slot * 3 + 2] = rgb[2];
+        anyChange = true;
+      }
+      continue;
+    }
     const styleColor = resolveStyleColor(
       slotObjects[slot]!,
       slotSurfaces[slot]!,
