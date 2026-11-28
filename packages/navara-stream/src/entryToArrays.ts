@@ -24,6 +24,7 @@ export function entryToArrays(entry: CellEntry): CityMeshArrays {
     objectTypes: g.objectTypes,
     triangleCount: g.triangleCount,
     instanced: g.instanced ?? null,
+    ...(g.templateStyle ? { templateStyle: g.templateStyle } : {}),
     // Texture theme only.
     uvs: g.uvs,
     textureGroups: g.textureGroups,

@@ -15,6 +15,7 @@
 import {
   toplevelCityObjectType,
   type AppearanceTheme,
+  type TemplateStyle,
   type BBox3,
   type EnuFrame,
   type PickingIndex,
@@ -169,6 +170,9 @@ export interface StreamLayerEvents {
   onAppearanceThemes(
     cb: (themes: ReadonlyArray<AppearanceTheme>) => void,
   ): () => void;
+  /** Fires once, the first time a cell arrives carrying instanced templates:
+   *  from then on the layer's template style changes how it draws. */
+  onInstancedTemplates(cb: () => void): () => void;
   /**
    * Fires with the region a commit is about to FETCH, and with `null` when the
    * layer is deleted. Returns its own unsubscribe.
@@ -307,6 +311,12 @@ export class StreamLayerHandle implements StreamLayerEvents {
   private _lastAppearance: AppearanceTheme | null | undefined = undefined;
   private _appearance: AppearanceTheme | null = null;
   private _appearanceThemes: ReadonlyArray<AppearanceTheme> = [];
+  /** How the resident cells styled their instances; `undefined` until the
+   *  first commit lands. */
+  private _lastTemplateStyle: TemplateStyle | undefined = undefined;
+  private _templateStyle: TemplateStyle = "surface";
+  /** Whether any cell has arrived with instanced templates. */
+  private _instancedTemplates = false;
   private readonly unsubscribeTextures: (() => void) | null;
 
   private _visible = true;
@@ -360,6 +370,7 @@ export class StreamLayerHandle implements StreamLayerEvents {
   private readonly queryRegionListeners = new Set<
     Listener<[QueryRegion | null]>
   >();
+  private readonly instancedListeners = new Set<Listener<[]>>();
 
   constructor(options: StreamLayerHandleOptions) {
     this.options = options;
@@ -444,6 +455,13 @@ export class StreamLayerHandle implements StreamLayerEvents {
   }
   get appearanceThemes(): ReadonlyArray<AppearanceTheme> {
     return this._appearanceThemes;
+  }
+  onInstancedTemplates(cb: () => void): () => void {
+    return subscribe(this.instancedListeners, cb);
+  }
+  /** Whether any cell has arrived with instanced templates. */
+  get hasInstancedTemplates(): boolean {
+    return this._instancedTemplates;
   }
   onQueryRegion(cb: (region: QueryRegion | null) => void): () => void {
     return subscribe(this.queryRegionListeners, cb);
@@ -531,6 +549,7 @@ export class StreamLayerHandle implements StreamLayerEvents {
       // swap) and the fetch below, so the two can never disagree about what
       // theme this commit's cells were baked under.
       const appearanceTheme = this._appearance;
+      const templateStyle = this._templateStyle;
 
       const plan = planCommit({
         footprint,
@@ -545,6 +564,8 @@ export class StreamLayerHandle implements StreamLayerEvents {
         lodMode: this._lodMode,
         selectedLod: this._selectedLod,
         appearance: appearanceTheme,
+        prevTemplateStyle: this._lastTemplateStyle,
+        templateStyle,
       });
 
       if (plan.kind === "too-far") {
@@ -622,10 +643,12 @@ export class StreamLayerHandle implements StreamLayerEvents {
             rulesEnabled,
             ...(expression === null ? {} : { expression }),
             appearance: appearanceTheme,
+            templateStyle,
           },
           (msg: WorkerResponse) => {
             if (msg.type === "cell") {
               this.learnAppearance(msg.geometry, msg.appearanceThemes ?? []);
+              this.learnInstanced(msg.geometry);
               fetched.set(msg.key, {
                 entry: {
                   geometry: msg.geometry,
@@ -805,6 +828,7 @@ export class StreamLayerHandle implements StreamLayerEvents {
 
       this._lastLod = plan.lod;
       this._lastAppearance = appearanceTheme;
+      this._lastTemplateStyle = templateStyle;
       this._level = plan.level;
       this._lastCommit = plan.commitView;
       this.emitStatus("idle", null);
@@ -1055,6 +1079,21 @@ export class StreamLayerHandle implements StreamLayerEvents {
 
   get appearance(): AppearanceTheme | null {
     return this._appearance;
+  }
+
+  /**
+   * Style instanced templates per surface or per instance. Like an
+   * appearance change, a forced commit: the worker bakes the slot layout, so
+   * every resident cell is refetched — `planCommit` treats it as a swap.
+   */
+  setTemplateStyle(style: TemplateStyle): void {
+    if (style === this._templateStyle) return;
+    this._templateStyle = style;
+    this.options.onCommitNeeded?.();
+  }
+
+  get templateStyle(): TemplateStyle {
+    return this._templateStyle;
   }
 
   get hiddenTypes(): ReadonlyArray<string> {
@@ -1487,6 +1526,13 @@ export class StreamLayerHandle implements StreamLayerEvents {
 
   private applyHighlight(): void {
     for (const cell of this.cells.values()) this.paintCell(cell);
+  }
+
+  /** Report, once, that the layer has instanced templates. */
+  private learnInstanced(geometry: Pick<CellGeometry, "instanced">): void {
+    if (this._instancedTemplates || !geometry.instanced?.length) return;
+    this._instancedTemplates = true;
+    emit(this.instancedListeners);
   }
 
   /** Definitions and the learned theme list, from one cell message. Kept

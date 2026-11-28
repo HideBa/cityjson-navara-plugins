@@ -11,6 +11,7 @@
 import {
   appearanceThemesEqual,
   type AppearanceTheme,
+  type TemplateStyle,
 } from "@cityjson/navara-core";
 import { CellCache, type CellStats } from "./cellCache";
 import {
@@ -139,6 +140,7 @@ function instancedBytes(g: CellGeometry): number {
     add(e.surfaceIndices);
     add(e.matrices);
     add(e.slotBase);
+    if (e.surfaceOffset) add(e.surfaceOffset);
   }
   return bytes;
 }
@@ -159,6 +161,11 @@ export interface PlanCommitInput {
   readonly selectedLod: string | null;
   /** The theme the NEXT fetch will bake. Omitted reads as `null`. */
   readonly appearance?: AppearanceTheme | null;
+  /** How the RESIDENT cells styled their instances; `undefined` before this
+   *  layer's first commit. */
+  readonly prevTemplateStyle?: TemplateStyle;
+  /** How the NEXT fetch will style them. Omitted reads as `"surface"`. */
+  readonly templateStyle?: TemplateStyle;
 }
 
 /** Value equality for two appearance selections (core's helper, re-exported
@@ -223,7 +230,12 @@ export function planCommit(input: PlanCommitInput): CommitPlan {
   const appearanceChanged =
     input.prevAppearance !== undefined &&
     !appearanceEquals(input.appearance ?? null, input.prevAppearance);
-  const isSwap = levelChanged || lodChanged || appearanceChanged;
+  // The template style is baked too: it is the cell's slot layout.
+  const templateStyleChanged =
+    input.prevTemplateStyle !== undefined &&
+    (input.templateStyle ?? "surface") !== input.prevTemplateStyle;
+  const isSwap =
+    levelChanged || lodChanged || appearanceChanged || templateStyleChanged;
 
   const commitView: CommitView = {
     centre: footprint.centre,

@@ -91,7 +91,7 @@ function texturedGeometry(): CellGeometry {
   };
 }
 
-function fakeClient() {
+function fakeClient(geometry: () => CellGeometry = texturedGeometry) {
   let epoch = 0;
   const fetches: Array<Record<string, unknown>> = [];
   const client = {
@@ -128,7 +128,7 @@ function fakeClient() {
             retainedBytes: 0,
             id: 0,
             key,
-            geometry: texturedGeometry(),
+            geometry: geometry(),
             objects: [],
             surfaceAttrKeys: [],
             lodsSeen: ["2"],
@@ -193,8 +193,13 @@ function fakeSource() {
   return { source, pending };
 }
 
-function makeHandle(opts: { onCommitNeeded?: () => void } = {}) {
-  const { client, fetches } = fakeClient();
+function makeHandle(
+  opts: {
+    onCommitNeeded?: () => void;
+    geometry?: () => CellGeometry;
+  } = {},
+) {
+  const { client, fetches } = fakeClient(opts.geometry);
   const { source, pending } = fakeSource();
   const textures = createLayerTextures({
     baseUrl: "https://host/data/rotterdam.fcb",
@@ -262,6 +267,116 @@ describe("planCommit appearance", () => {
       appearance: { kind: "texture", name: "rgb" },
     });
     expect(same.kind === "commit" ? same.isSwap : "n/a").not.toBe(true);
+  });
+});
+
+describe("planCommit templateStyle", () => {
+  it("swaps when the template style changes", () => {
+    const footprint = viewportFootprint({
+      cornerRays: rays(),
+      frame: FRAME,
+      toSourceXY: TO_SOURCE_XY,
+    })!;
+    const base: PlanCommitInput = {
+      footprint,
+      probeCount: 5,
+      grid: GRID,
+      cache: new CellCache<CellEntry>({ maxTriangles: 1e6, maxBytes: 1e9 }),
+      prevLevel: null,
+      prevCommit: null,
+      prevLod: null,
+      ladder: [],
+      lodMode: "auto",
+      selectedLod: null,
+    };
+    const first = planCommit(base);
+    const level = first.kind === "commit" ? first.level : null;
+    const changed = planCommit({
+      ...base,
+      prevLevel: level,
+      prevTemplateStyle: "surface",
+      templateStyle: "instance",
+    });
+    expect(changed.kind === "commit" && changed.isSwap).toBe(true);
+    const same = planCommit({
+      ...base,
+      prevLevel: level,
+      prevTemplateStyle: "surface",
+    });
+    expect(same.kind === "commit" ? same.isSwap : "n/a").not.toBe(true);
+  });
+});
+
+describe("StreamLayerHandle templateStyle", () => {
+  it("setTemplateStyle forces a commit and the fetch carries the style", async () => {
+    const onCommitNeeded = vi.fn();
+    const { handle, fetches } = makeHandle({ onCommitNeeded });
+    expect(handle.templateStyle).toBe("surface");
+    handle.setTemplateStyle("instance");
+    expect(onCommitNeeded).toHaveBeenCalledTimes(1);
+    handle.setTemplateStyle("instance");
+    expect(onCommitNeeded).toHaveBeenCalledTimes(1);
+    await handle.commit(rays());
+    expect(fetches[0]!.templateStyle).toBe("instance");
+    handle.delete();
+  });
+
+  it("reports once that its cells carry instanced templates", async () => {
+    const plain = makeHandle();
+    const none = vi.fn();
+    plain.handle.onInstancedTemplates(none);
+    await plain.handle.commit(rays());
+    expect(none).not.toHaveBeenCalled();
+    expect(plain.handle.hasInstancedTemplates).toBe(false);
+    plain.handle.delete();
+
+    const { handle } = makeHandle({
+      geometry: () => ({
+        ...texturedGeometry(),
+        slotObjects: new Uint32Array(2),
+        slotSurfaces: new Uint32Array(2),
+        slotTextures: Int32Array.of(7, -1),
+        baseColors: new Float32Array(6),
+        triangleCount: 2,
+        instanced: [
+          {
+            templateId: 0,
+            positions: Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0),
+            normals: Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1),
+            indices: Uint16Array.of(0, 1, 2),
+            vertexSurface: new Uint32Array(3),
+            surfaceIndices: new Uint32Array(1),
+            triangleCount: 1,
+            count: 1,
+            matrices: Float32Array.of(
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+            ),
+            slotBase: Uint32Array.of(1),
+          },
+        ],
+      }),
+    });
+    const seen = vi.fn();
+    handle.onInstancedTemplates(seen);
+    await handle.commit(rays());
+    expect(seen).toHaveBeenCalledTimes(1);
+    expect(handle.hasInstancedTemplates).toBe(true);
+    handle.delete();
   });
 });
 

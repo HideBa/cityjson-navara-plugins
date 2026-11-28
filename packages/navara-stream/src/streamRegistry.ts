@@ -33,6 +33,7 @@ import {
   localMetricFrameFromDescriptor,
   makeEnuFrame,
   type AppearanceTheme,
+  type TemplateStyle,
   type SurfacePalette,
   type Rule,
 } from "@cityjson/navara-core";
@@ -152,6 +153,10 @@ export interface OpenStreamOptions {
   /** Appearance theme to bake from the first commit; `null`/omitted draws
    *  the plain colours. Changed afterwards through `setAppearance`. */
   readonly appearance?: AppearanceTheme | null;
+  /** How to style instanced templates from the first commit
+   *  (`TemplateStyle`); per surface when omitted. Changed afterwards through
+   *  `setTemplateStyle`. */
+  readonly templateStyle?: TemplateStyle;
   /** Vertical-datum correction in metres. Supplied wins outright; omitted
    *  means `await geoidHeightAt(centreLng, centreLat)`. Either way it is known
    *  before the worker's placement is established, so every cell bakes in the
@@ -576,6 +581,7 @@ export class StreamLayerRegistry {
       // everything the user had hidden, until the next toggle.
       handle.setHiddenTypes(opts.hiddenTypes ?? []);
       handle.setAppearance(opts.appearance ?? null);
+      handle.setTemplateStyle(opts.templateStyle ?? "surface");
 
       this.register(opts.id, handle);
       this.commitLayer(handle);

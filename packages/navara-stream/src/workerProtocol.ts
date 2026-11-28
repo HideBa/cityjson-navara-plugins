@@ -7,6 +7,7 @@ import type {
   RoofMetrics,
   Rule,
   SurfacePalette,
+  TemplateStyle,
   TextureGroup,
 } from "@cityjson/navara-core";
 import type { CellKey } from "./tileGrid";
@@ -45,6 +46,9 @@ export interface CellGeometry {
    *  `instanced`): their slots follow the ordinary ones in the slot tables.
    *  Entries may share template arrays. `null`/absent when there is none. */
   readonly instanced?: ReadonlyArray<InstancedTemplate> | null;
+  /** `"instance"` when the cell's instances were styled per instance
+   *  (`buildCityMeshArrays`); absent for per surface. */
+  readonly templateStyle?: TemplateStyle;
   /** Under a texture theme only: 2 per vertex, and one index range per
    *  image (`buildCityMeshArrays`); `null`/absent otherwise. */
   readonly uvs?: Float32Array | null;
@@ -166,6 +170,9 @@ export type WorkerRequest =
       /** Which appearance theme to bake (texture: UVs + groups; material:
        *  diffuse base colours); `null`/omitted for the plain colours. */
       appearance?: AppearanceTheme | null;
+      /** How to style instanced templates (`TemplateStyle`); per surface
+       *  when omitted. */
+      templateStyle?: TemplateStyle;
     }
   | {
       type: "recolor";
@@ -392,6 +399,24 @@ function assertInstanced(e: InstancedTemplate, slotCount: number): void {
   for (let i = 0; i < v; i++) {
     surfaces = Math.max(surfaces, e.vertexSurface[i]! + 1);
   }
+  if (surfaces > e.surfaceIndices.length) {
+    fail("vertexSurface names a surface past surfaceIndices");
+  }
+  if (e.templateSlotBase !== undefined) {
+    // Per instance: the template's slots once, and one slot per instance.
+    if (e.templateSlotBase + surfaces > slotCount) {
+      fail(`the template's slots run past the last of ${slotCount}`);
+    }
+    if (e.surfaceOffset?.length !== e.count) {
+      fail("surfaceOffset does not match count");
+    }
+    for (let i = 0; i < e.count; i++) {
+      if (e.slotBase[i]! >= slotCount) {
+        fail(`instance ${i} names a slot past the last of ${slotCount}`);
+      }
+    }
+    return;
+  }
   for (let i = 0; i < e.count; i++) {
     if (e.slotBase[i]! + surfaces > slotCount) {
       fail(`instance ${i} names slots past the last of ${slotCount}`);
@@ -430,6 +455,7 @@ export function cellTransferList(
     add(e.surfaceIndices);
     add(e.matrices);
     add(e.slotBase);
+    add(e.surfaceOffset);
   }
   for (const a of extra) add(a);
   return [...out];

@@ -603,6 +603,90 @@ describe("streamWorkerCore", () => {
     expect(cell.objects.map((o) => o.id).sort()).toEqual(["t1", "t2"]);
   });
 
+  it("bakes a cell styled per instance and colours each instance whole, on fetch and on recolor", async () => {
+    const v = (x: number, y: number, z: number): [number, number, number] => [
+      x,
+      y,
+      z,
+    ];
+    const face = (type: "RoofSurface" | "WallSurface", z: number) => ({
+      type,
+      rings: [[v(-1, -1, z), v(1, -1, z), v(1, 1, z + 1), v(-1, 1, z + 1)]],
+      attributes: {},
+      lod: "2",
+    });
+    const template: ImplicitTemplate = {
+      id: 0,
+      name: null,
+      lod: "2",
+      surfaces: [face("WallSurface", 0), face("RoofSurface", 6)],
+    };
+    const tree = (id: string, x: number): CityObject => ({
+      id,
+      objectType: "SolitaryVegetationObject",
+      attributes: {},
+      surfaces: [],
+      bbox: [x - 1, 99, 0, x + 1, 101, 7],
+      children: [],
+      parents: [],
+      lod: "2",
+      implicitGeometry: {
+        templateId: 0,
+        referencePoint: v(x, 100, 0),
+        transformationMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      },
+    });
+    const model: CityModel = {
+      sourceEncoding: "flatcitybuf",
+      metadata: {},
+      bbox: [99, 99, 0, 121, 101, 7],
+      objects: { t1: tree("t1", 100), t2: tree("t2", 120) },
+      vertexCount: 0,
+      implicitTemplates: new Map([[0, template]]),
+    };
+    const { posted, send } = harness(fakeAdapter([model]));
+    await send({ type: "open", id: 0, source: { url: "fake://x" } });
+    await send({
+      ...fetchMsg(1, ["2/0/0"]),
+      rules: [MATCH_ALL],
+      rulesEnabled: true,
+      templateStyle: "instance",
+    } as WorkerRequest);
+    expect(posted.find(errorOf(1))).toBeUndefined();
+    const g = posted.filter(ofType("cell"))[0]!.geometry;
+    assertCellGeometry(g);
+    expect(g.templateStyle).toBe("instance");
+    // The template's two surfaces once, then one slot per tree.
+    expect(g.slotObjects).toHaveLength(4);
+    const entry = g.instanced![0]!;
+    expect(entry.templateSlotBase).toBe(0);
+    const red = g.ruleColors!;
+    for (const slot of entry.slotBase) {
+      expect(red[slot * 3]).toBeCloseTo(1, 6);
+      expect(red[slot * 3 + 1]).toBe(0);
+    }
+    // The roof rule never paints the template's own slots.
+    expect([...red.subarray(0, 6)]).toEqual([...g.baseColors.subarray(0, 6)]);
+    await send({
+      type: "recolor",
+      id: 2,
+      cells: ["2/0/0"],
+      rules: [],
+      rulesEnabled: false,
+    });
+    const back = posted.filter(ofType("recolored")).at(-1)!.ruleColors;
+    expect(Number.isNaN(back[entry.slotBase[0]! * 3]!)).toBe(true);
+    await send({
+      type: "recolor",
+      id: 3,
+      cells: ["2/0/0"],
+      rules: [MATCH_ALL],
+      rulesEnabled: true,
+    });
+    const again = posted.filter(ofType("recolored")).at(-1)!.ruleColors;
+    expect(again[entry.slotBase[1]! * 3]).toBeCloseTo(1, 6);
+  });
+
   it("close closes the adapter and clears the cache", async () => {
     const adapter = fakeAdapter([feature("a", 100, 100)]);
     const { posted, send } = harness(adapter);

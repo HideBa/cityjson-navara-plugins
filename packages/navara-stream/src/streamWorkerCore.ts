@@ -28,6 +28,7 @@ import {
   resolveSurfaceColorsLinear,
   SURFACE_COLORS_LINEAR,
   type BBox3,
+  type InstanceStyleEntry,
   type CityAppearance,
   type CityModel,
   type CityObject,
@@ -82,6 +83,10 @@ interface CachedCell {
    *  back to them when `buildSlotRuleColors` returns null (no rule matched)
    *  without needing to re-triangulate the cell to get them. */
   readonly colors: Float32Array;
+  /** Copies of what styling per instance reads of the cell's instanced
+   *  entries (their slots and template surfaces); empty when the cell was
+   *  styled per surface, whose instances need nothing beyond the tables. */
+  readonly instances: ReadonlyArray<InstanceStyleEntry>;
   /** What this entry costs the worker, by {@link estimateRetainedBytes}. */
   readonly retainedBytes: number;
 }
@@ -122,6 +127,7 @@ function styleColors(
   slotSurfaces: Uint32Array,
   objectKeys: ReadonlyArray<string>,
   slotColors: Float32Array,
+  instanced: ReadonlyArray<InstanceStyleEntry> | null,
 ): Float32Array | null {
   if (msg.expression !== undefined && msg.expression !== null) {
     const evaluate = expressionEvaluator(msg.expression);
@@ -133,6 +139,7 @@ function styleColors(
           objectKeys,
           evaluate,
           slotColors,
+          instanced,
         )
       : null;
   }
@@ -144,8 +151,28 @@ function styleColors(
         objectKeys,
         msg.rules,
         slotColors,
+        instanced,
       )
     : null;
+}
+
+/** What `styleColors` reads of a build's entries, copied so it outlives the
+ *  transfer that detaches the entries' own arrays. Only entries styled per
+ *  instance carry anything it reads. */
+function instanceStyleCopies(
+  instanced: ReadonlyArray<InstanceStyleEntry> | null | undefined,
+): InstanceStyleEntry[] {
+  const out: InstanceStyleEntry[] = [];
+  for (const e of instanced ?? []) {
+    if (e.templateSlotBase === undefined) continue;
+    out.push({
+      count: e.count,
+      slotBase: e.slotBase.slice(),
+      surfaceIndices: e.surfaceIndices.slice(),
+      templateSlotBase: e.templateSlotBase,
+    });
+  }
+  return out;
 }
 
 /**
@@ -173,13 +200,19 @@ function estimateRetainedBytes(
   slotSurfaces: Uint32Array,
   colors: Float32Array,
   objectKeys: ReadonlyArray<string>,
+  instances: ReadonlyArray<InstanceStyleEntry>,
 ): number {
   let keyBytes = 0;
   for (const key of objectKeys) keyBytes += key.length * 2 + 24;
+  let instanceBytes = 0;
+  for (const e of instances) {
+    instanceBytes += e.slotBase.byteLength + e.surfaceIndices.byteLength;
+  }
   return (
     slotObjects.byteLength +
     slotSurfaces.byteLength +
     colors.byteLength +
+    instanceBytes +
     keyBytes +
     modelBytes([model])
   );
@@ -911,6 +944,7 @@ export function installStreamWorker(
                     heightOffset: place.heightOffset,
                   })
                 : null,
+              msg.templateStyle ?? "surface",
             );
             const ruleColors = styleColors(
               msg,
@@ -919,6 +953,7 @@ export function installStreamWorker(
               a.slotSurfaces,
               a.objectKeys,
               a.slotColors,
+              a.instanced ?? null,
             );
             // Build the payload explicitly. Do NOT spread `a`: CityMeshArrays
             // has `slotColors`, CellGeometry has `baseColors`, and a spread
@@ -937,6 +972,7 @@ export function installStreamWorker(
               objectTypes: a.objectTypes,
               triangleCount: a.triangleCount,
               instanced: a.instanced ?? null,
+              ...(a.templateStyle ? { templateStyle: a.templateStyle } : {}),
               uvs: a.uvs ?? null,
               textureGroups: a.textureGroups ?? null,
               textures: cellTextures(a.textureGroups, builtAppearance),
@@ -958,12 +994,14 @@ export function installStreamWorker(
             const slotObjects = a.slotObjects.slice();
             const slotSurfaces = a.slotSurfaces.slice();
             const colors = a.slotColors.slice();
+            const instances = instanceStyleCopies(a.instanced);
             const retained = estimateRetainedBytes(
               cellModel,
               slotObjects,
               slotSurfaces,
               colors,
               a.objectKeys,
+              instances,
             );
             cacheSet(key, {
               model: cellModel,
@@ -971,6 +1009,7 @@ export function installStreamWorker(
               slotSurfaces,
               objectKeys: a.objectKeys,
               colors,
+              instances,
               retainedBytes: retained,
             });
             touchedKeys.push({ key, previous });
@@ -1040,6 +1079,7 @@ export function installStreamWorker(
               cached.slotSurfaces,
               cached.objectKeys,
               cached.colors,
+              cached.instances,
             ) ?? cached.colors.slice();
           post({ type: "recolored", id: msg.id, key, ruleColors }, [
             ruleColors.buffer,
